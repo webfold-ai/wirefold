@@ -1,57 +1,55 @@
 # wirefold
 
-A zero-copy wire format, a universal `Term`, an integer column codec, a static table-driven entropy coder and
-structured-text surfaces (JSON, YAML, TOON, POML, RDF and others), built on
-[apeiron](https://github.com/webfold-ai/apeiron). The only dependency is apeiron; the derive crate has none. (The optional `serde` feature adds serde, and the separate `wirefold_facet` crate adds facet.)
+A Rust library that reads and writes data in one compact binary format and in text formats (JSON, YAML, TOON, POML, RDF), all through one shared value type called `Term`.
+
+## Status
+
+Early (version 0.1.0). Not verified as published on crates.io; use the git dependency below. The test command in this README was not run when it was written (not verified). The CI setup and the minimum Rust version (1.89) are stated in the repository but were not re-checked here. The entropy coder is experimental.
+
+## What it does
+
+`wirefold` has one dependency, [apeiron](https://github.com/webfold-ai/apeiron). Its parts are:
+
+- A binary wire format that can be read without copying (`codec::web`).
+- A universal value type, `Term`, that can hold data from any of the supported formats.
+- A codec for columns of integers.
+- Parsers and writers for JSON, YAML, TOON, POML, RDF and other text formats, built on one syntax tree (`codec::syntax`).
+- Derive macros: `Collapse`, `Term`, `Validate` and `Error`.
+- An optional `serde` bridge that converts any serde type to and from `Term`, every text format and MessagePack.
+
+Features: `codec` (default), `compress` (an experimental dependency-free entropy coder; it is not faster or smaller than zstd), `syntax`, `derive`, `error`, `validate`, `serde`.
+
+## Quick start
 
 ```toml
 [dependencies]
 wirefold = { git = "https://github.com/webfold-ai/wirefold", features = ["derive"] }
 ```
 
-| Feature | What it adds |
-|---------|-------------|
-| `codec` (default) | Zero-copy wire format (`codec::web`), universal Term, integer column codec |
-| `compress` | Experimental dependency-free entropy coder (`codec::cm`, tANS); not faster or smaller than zstd |
-| `syntax` | Collapsed syntax AST (`codec::syntax`) for JSON, YAML, TOON, POML, RDF and other surfaces |
-| `derive` | `#[derive(Collapse)]` and `#[derive(Term)]` |
-| `error` | `Error`, `Result`, `Context` and `#[derive(Error)]` |
-| `validate` | `Validate` and `#[derive(Validate)]` |
-| `serde` | `serde_bridge`: any `Serialize`/`Deserialize` type to and from the Term, every text surface and MessagePack |
-
-## Documentation
-
-- [Usage guide](docs/USAGE.md): `Collapse`, `Term`, text surfaces, compression, MessagePack. Every snippet
-  is in `examples/usage.rs`, which CI runs (`cargo run --example usage --all-features`).
-- [Bindings](docs/BINDINGS.md): using wirefold from serde and facet types (`serde` feature, the `wirefold_facet`
-  crate), calling it from Python and TypeScript (`wirefold_bindings`), and generated Python, TypeScript, Go and
-  JSON Schema types, with what is not done yet.
-- [Design](docs/DESIGN.md): why it is built on apeiron rather than serde, bincode, ryu and itoa, how parsing
-  becomes a fold, and what it gives up.
-- [Report](docs/REPORT.md): a standalone comparison with lz4, Snappy, deflate, Brotli and zstd on three datasets, with the
-  method, the data generators and the limits.
-- [Benchmarks](docs/BENCHMARKS.md): wirefold against serde_json, bincode, postcard, rmp-serde, rkyv and zstd,
-  with the harness in `bench/` and a plain statement of where it wins and where it does not.
-- [Composition](docs/COMPOSITION.md): how the speed (`web`), size (`cm`) and surface (`syntax`) faces are used
-  together without trading one for another — one canonical buffer, the other two at its edges, with the
-  per-operation complexity and the per-plane table.
-- [Contributing](CONTRIBUTING.md), [security policy](SECURITY.md), [code of conduct](CODE_OF_CONDUCT.md),
-  [changelog](CHANGELOG.md).
-
-## Origin
-
-This is the serialization core of [`Ptyktos/hashtrinity`](https://github.com/Ptyktos/hashtrinity),
-renamed. The rest of that repository (the Rust-source surface, `proc_masq`, `itertools`, the reactor
-and runtime, the rustls provider and small utilities) stays there.
-
-## Build
-
-```bash
+```sh
 cargo test --all-features
+cargo run --example usage --all-features    # runs the snippets from docs/USAGE.md
 ```
 
-Minimum supported Rust version: 1.89, checked in CI. `cargo clippy --all-features -- -D warnings` is clean.
+Not verified.
+
+## Scope and non-goals
+
+- In scope: serialisation, parsing and a shared value type.
+- Not a replacement for serde in general. [docs/DESIGN.md](docs/DESIGN.md) says what it gives up.
+- Speed and size comparisons are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/REPORT.md](docs/REPORT.md). Those files state the method, the data and where wirefold loses. This README gives no numbers.
+- Python and TypeScript bindings and generated types exist in part; [docs/BINDINGS.md](docs/BINDINGS.md) lists what is not done.
+
+More: [docs/USAGE.md](docs/USAGE.md), [docs/COMPOSITION.md](docs/COMPOSITION.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md).
 
 ## Licence
 
-Apache-2.0. See `LICENSE`.
+Apache-2.0. See [LICENSE](LICENSE).
+
+## Attribution
+
+The serialisation code was split out of an earlier Webfold project, and the rest of that project stays there. There is no ATTRIBUTION.md.
+
+## Security contact
+
+See [SECURITY.md](SECURITY.md). Report vulnerabilities privately; do not open a public issue.
