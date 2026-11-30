@@ -1,5 +1,7 @@
 # wirefold
 
+![wirefold: parse every format into one Term](assets/social-card.png)
+
 A Rust library that reads and writes data in one compact binary format and in text formats (JSON, YAML, TOON, POML, RDF), all through one shared value type called `Term`.
 
 ## Status
