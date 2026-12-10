@@ -11,7 +11,7 @@ debug = true
 
 [package]
 name = "wirefold"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 license.workspace = true
 description = "Zero-copy wire format, a universal Term, an integer column codec, a context-mixing coder and structured-text surfaces (JSON, YAML, TOON, POML, RDF), with #[derive(Collapse, Term, Validate, Error)]. Built on apeiron."
@@ -23,7 +23,7 @@ rust-version = "1.89"
 exclude = [".github/", "deny.toml"]
 
 [dependencies]
-apeiron = { version = "0.1.0", git = "https://github.com/webfold-ai/apeiron", rev = "fc684675abafb6135a18b5c0b3a22c784d171e43" }
+apeiron = { version = "0.1.0", git = "https://github.com/webfold-ai/apeiron", tag = "v0.1.0" }
 wirefold_derive = { version = "0.1.0", path = "wirefold_derive", optional = true }
 serde = { version = "1", default-features = false, features = ["std"], optional = true }
 

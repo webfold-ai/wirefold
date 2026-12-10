@@ -11,7 +11,7 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 [[package]]
 name = "apeiron"
 version = "0.1.0"
-source = "git+https://github.com/webfold-ai/apeiron?rev=fc684675abafb6135a18b5c0b3a22c784d171e43#fc684675abafb6135a18b5c0b3a22c784d171e43"
+source = "git+https://github.com/webfold-ai/apeiron?tag=v0.1.0#71bafb5e7faaabf9913bf8540edb419b2bc07dfd"
 dependencies = [
  "libc",
 ]
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "wirefold"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "apeiron",
  "itoa",
