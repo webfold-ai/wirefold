@@ -54,6 +54,8 @@
 #[allow(missing_docs)]
 pub mod codec;
 
+pub mod contentid;
+
 pub mod num;
 
 #[cfg(feature = "serde")]
