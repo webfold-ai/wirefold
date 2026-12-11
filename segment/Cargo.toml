@@ -1,0 +1,12 @@
+[package]
+name = "segment"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "One segmentation API over a document tree: markdown-heading, fixed-window, sentence and structure-aware strategies, with tiling and boundary invariants."
+repository = "https://github.com/webfold-ai/wirefold"
+
+[dependencies]
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
