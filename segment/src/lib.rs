@@ -39,11 +39,15 @@
 //!    `markdown[start..i]` where `i` steps by `target_bytes`, which panics on
 //!    any document whose target lands inside a multi-byte character. Every cut
 //!    here is adjusted to a UTF-8 boundary, tested on arbitrary Unicode.
-//! 3. **It emits whitespace-only chunks.** `html_extract::chunk_markdown`
-//!    returns byte ranges whose `as_str` trims to the empty string, and
-//!    consumers then drop them. A segment here is always non-empty (whitespace
-//!    is attached to a neighbour); only an all-whitespace document yields one
-//!    whitespace segment, because dropping it would break rejoin.
+//! 3. **It emits whitespace-only chunks and loses them downstream.**
+//!    `html_extract::chunk_markdown` returns byte ranges whose `as_str` trims
+//!    to the empty string, and consumers then drop them. A segment here is
+//!    never empty (`start < end`), but a target can still force a cut inside a
+//!    blank-line run, so a segment may be whitespace-only. What changes is the
+//!    invariant around it: the ranges tile the source exactly, so `rejoin` is
+//!    the input and a consumer can skip or attach a whitespace segment without
+//!    losing a byte. The property suite checks non-emptiness and tiling, not
+//!    that every segment contains a non-whitespace byte.
 //! 4. **It cuts through markdown structure.** Seams are punctuation and
 //!    newlines, with no knowledge of fenced code, tables or list items, so a
 //!    code fence or table row can be split in half. [`Strategy::StructureAware`]
@@ -530,6 +534,9 @@ fn markdown_heading_cuts(doc: &DocumentTree, max: usize) -> Vec<usize> {
     let mut cuts = Vec::new();
     for pair in boundaries.windows(2) {
         let (start, end) = (pair[0], pair[1]);
+        if start > 0 {
+            cuts.push(start);
+        }
         cuts.extend(window_cuts(doc.source(), start, end, max));
     }
     cuts
@@ -956,6 +963,14 @@ mod tests {
         let doc = DocumentTree::from_text("  \n\n\t ");
         let segments = segment(&doc, Strategy::StructureAware { max_bytes: 64 });
         assert_eq!(segments.len(), 1);
+        assert_eq!(rejoin(&doc, &segments), doc.source());
+    }
+
+    #[test]
+    fn a_cut_inside_a_blank_run_can_be_whitespace_only_but_still_tiles() {
+        let doc = DocumentTree::from_text("a\n\n\n\nb");
+        let segments = segment(&doc, Strategy::FixedWindow { target_bytes: 2 });
+        assert!(segments.iter().any(|s| s.text(&doc).trim().is_empty()));
         assert_eq!(rejoin(&doc, &segments), doc.source());
     }
 

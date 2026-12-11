@@ -23,6 +23,16 @@ fn strategies() -> impl Strategy<Value = Segmentation> {
     })
 }
 
+fn markdown_with_headings() -> impl Strategy<Value = (String, usize)> {
+    (arbitrary_text(), 1usize..64).prop_map(|(text, max)| {
+        let body = text.repeat(3);
+        (
+            format!("# A\n{body}\n## B\n{body}\n### C\n{body}\n"),
+            max,
+        )
+    })
+}
+
 fn documents(text: &str) -> [DocumentTree; 2] {
     [
         DocumentTree::from_text(text.to_owned()),
@@ -55,12 +65,18 @@ proptest! {
     }
 
     #[test]
-    fn markdown_headings_are_segment_starts(text in arbitrary_text(), max in 1usize..64) {
+    fn markdown_headings_are_segment_starts((text, max) in markdown_with_headings()) {
         let doc = DocumentTree::from_markdown(text);
+        let headings: Vec<usize> = doc
+            .nodes()
+            .filter(|n| n.kind == NodeKind::Heading)
+            .map(|n| n.span.start)
+            .collect();
+        prop_assert!(headings.len() >= 3, "generator produced {} headings", headings.len());
         let segments = segment(&doc, Segmentation::MarkdownHeading { max_bytes: max });
         let starts: Vec<usize> = segments.iter().map(|s| s.start).collect();
-        for heading in doc.nodes().filter(|n| n.kind == NodeKind::Heading) {
-            prop_assert!(starts.contains(&heading.span.start), "heading at {} is not a cut", heading.span.start);
+        for heading in headings {
+            prop_assert!(starts.contains(&heading), "heading at {} is not a cut", heading);
         }
     }
 
