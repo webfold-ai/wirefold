@@ -7,10 +7,11 @@
 //! wirefold depends on apeiron and nothing else (see `docs/DESIGN.md`), and BLAKE3 would be a new
 //! dependency for a content address that is not on a hot path. 128 bits rather than the full 256
 //! because a content address is compared for equality, not used as a signature: 128 bits is the
-//! width corpusforge already uses, it leaves a collision bound that is irrelevant at content
-//! scale, and it keeps the id two words on a 64-bit target. Truncation is the **prefix**, never a
-//! fold, so an existing 128-bit SHA-256 prefix round-trips through [`ContentId::from_bytes`]
-//! unchanged.
+//! width corpusforge already uses, it keeps the id two words on a 64-bit target, and its
+//! collision bound (birthday: `n^2 / 2^129`, about 1.5e-21 at 1e9 ids and 1.5e-15 at 1e12) is
+//! irrelevant at content scale. That bound is **stated, not measured**. Truncation is the
+//! **prefix**, never a fold, so an existing 128-bit SHA-256 prefix round-trips through
+//! [`ContentId::from_bytes`] unchanged.
 //!
 //! ## Stable encoding (v1, frozen)
 //!
@@ -25,13 +26,25 @@
 //! ## Migration row (Orca item 425)
 //!
 //! The owner's table, one line per consumer, each naming the call that replaces the hash it uses
-//! today. The consumer PRs follow; this crate does not re-pin another repository.
+//! today, with what that consumer actually stores. The consumer PRs follow; this crate does not
+//! re-pin another repository.
 //!
-//! - **superdocuments** (FNV-1a, 64-bit) -> `ContentId::of(bytes)`
-//! - **arxiv chunks** (FNV-1a, 64-bit) -> `ContentId::of(bytes)`
+//! - **superdocuments** (FNV-1a, 64-bit, in memory only: `Block.sig` for template-cone detection,
+//!   never persisted) -> `ContentId::of(bytes)`; there is no stored value to migrate.
+//! - **arxiv chunks** (no content hash: chunk ids are caller-supplied index strings such as
+//!   `chunk-1` / `c1-1` in SQLite) -> `ContentId::of(bytes)` if a content address is wanted;
+//!   nothing to replace.
 //! - **corpusforge** (SHA, 128-bit) -> `ContentId::of(bytes)`; an existing SHA-256 prefix is `ContentId::from_bytes(prefix)`
-//! - **glossa** (64-bit) -> `ContentId::of(bytes)`; the width grows 64 -> 128, so do not zero-extend the old value
-//! - **telos receipts** (keccak) -> `ContentId::of(bytes)`
+//! - **glossa** (64-bit: FNV-1a then a `PHI64` Fibonacci fold, stored as the lockfile map key and
+//!   in `coord` / `source_hash` / `translated_hash`) -> `ContentId::of(bytes)`; the width grows
+//!   64 -> 128, so do not zero-extend the old value, and every lockfile key changes: regenerate /
+//!   re-index the lockfile instead of converting its entries.
+//! - **webfold** (hand-rolled base64 twice + SHA-1) -> `ContentId::of(bytes)` for the content
+//!   hash; base64 is an encoding, not a hash, and stays one.
+//!
+//! telos receipts are NOT migrated: they keep keccak256 (`"0x"` + 64 hex), because the receipt
+//! schema pins `^0x[0-9a-f]{64}$` and the Merkle root of a cycle's receipts is anchored on Arc.
+//! This crate has no keccak entry point to route them through, so they stay untouched.
 //!
 //! The recorded cross-implementation vectors (the same input through FNV-1a, SHA-256 and
 //! [`ContentId::of`]) live in `tests/contentid.rs`.
@@ -45,6 +58,12 @@ pub const WIDTH: usize = 16;
 
 /// The number of ASCII hex characters in the canonical encoding of a [`ContentId`].
 pub const HEX_LEN: usize = WIDTH * 2;
+
+// `from_u128` indexes a `u128`'s big-endian bytes by `WIDTH`, so a wider id would panic there.
+const _: () = assert!(
+    WIDTH <= 16,
+    "from_u128 needs WIDTH <= 16 (the width of a u128)"
+);
 
 const HEX_DIGITS: [u8; 16] = *b"0123456789abcdef";
 
@@ -201,6 +220,27 @@ impl fmt::Display for ContentId {
     }
 }
 
+/// The error from parsing a [`ContentId`]: the input was not exactly [`HEX_LEN`] hex digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParseContentIdError;
+
+impl fmt::Display for ParseContentIdError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "expected {HEX_LEN} hex digits")
+    }
+}
+
+impl core::error::Error for ParseContentIdError {}
+
+impl core::str::FromStr for ContentId {
+    type Err = ParseContentIdError;
+
+    /// Parses the canonical hex encoding, the inverse of [`fmt::Display`].
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::from_hex(s).ok_or(ParseContentIdError)
+    }
+}
+
 impl fmt::Debug for ContentId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("ContentId(")?;
@@ -274,5 +314,31 @@ mod tests {
         assert_eq!(ContentId::default(), ContentId::NIL);
         assert!(ContentId::NIL.is_nil());
         assert!(!ContentId::of(b"").is_nil());
+    }
+
+    #[test]
+    fn from_str_is_the_inverse_of_display() {
+        for input in [b"".as_slice(), b"abc", b"wirefold"] {
+            let id = ContentId::of(input);
+            assert_eq!(id.to_string().parse::<ContentId>(), Ok(id));
+            assert_eq!(id.to_string().to_uppercase().parse::<ContentId>(), Ok(id));
+        }
+    }
+
+    #[test]
+    fn from_str_rejects_wrong_lengths_and_digits() {
+        assert!("".parse::<ContentId>().is_err());
+        assert!("0".repeat(HEX_LEN - 1).parse::<ContentId>().is_err());
+        assert!("0".repeat(HEX_LEN + 1).parse::<ContentId>().is_err());
+        assert!("g".repeat(HEX_LEN).parse::<ContentId>().is_err());
+        let err = "g".repeat(HEX_LEN).parse::<ContentId>().unwrap_err();
+        assert_eq!(err.to_string(), "expected 32 hex digits");
+    }
+
+    #[test]
+    fn u128_round_trip_at_the_width_boundary() {
+        // The compile-time guard is the real check; this pins the value at WIDTH = 16.
+        assert_eq!(ContentId::from_u128(u128::MAX).to_u128(), u128::MAX);
+        assert_eq!(ContentId::from_u128(1).to_hex()[HEX_LEN - 1], b'1');
     }
 }
