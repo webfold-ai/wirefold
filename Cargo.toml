@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["wirefold_derive", "wirefold_facet", "wirefold_bindings"]
+members = ["wirefold_derive", "wirefold_facet", "wirefold_bindings", "segment"]
 
 [workspace.package]
 edition = "2021"
