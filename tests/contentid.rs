@@ -10,7 +10,8 @@ mod sha256;
 
 use wirefold::contentid::ContentId;
 
-/// FNV-1a, 64-bit: the hash superdocuments, arxiv chunks and glossa use today.
+/// FNV-1a, 64-bit: the hash superdocuments uses today, and glossa's first step before its
+/// `PHI64` fold. arxiv chunks have no content hash, so their row is only the input bytes.
 fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for &byte in bytes {
@@ -89,5 +90,18 @@ fn prefix_matches_existing_sha_around_block_boundaries() {
         let data: Vec<u8> = (0..len).map(|i| (i * 31 % 251) as u8).collect();
         let full = sha256::sha256_hex(&data);
         assert_eq!(ContentId::of(&data).to_string(), full[..32], "len {len}");
+    }
+}
+
+#[test]
+fn recorded_ids_parse_back_through_from_str() {
+    for &(bytes, _, _, id) in MAPPING {
+        let parsed: ContentId = id.parse().expect("recorded id is canonical hex");
+        assert_eq!(
+            parsed,
+            ContentId::of(bytes),
+            "FromStr changed for {bytes:?}"
+        );
+        assert_eq!(parsed.to_string(), id);
     }
 }
