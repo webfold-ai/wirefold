@@ -11,7 +11,7 @@ debug = true
 
 [package]
 name = "wirefold"
-version = "0.1.1"
+version = "0.2.0"
 edition.workspace = true
 license.workspace = true
 description = "Zero-copy wire format, a universal Term, an integer column codec, a context-mixing coder and structured-text surfaces (JSON, YAML, TOON, POML, RDF), with #[derive(Collapse, Term, Validate, Error)]. Built on apeiron."
