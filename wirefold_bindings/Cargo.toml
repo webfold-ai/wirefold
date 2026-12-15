@@ -13,7 +13,7 @@ name = "wirefold_bindings"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-wirefold = { version = "0.1.0", path = "..", default-features = false, features = ["syntax"] }
+wirefold = { path = "..", default-features = false, features = ["syntax"] }
 pyo3 = { version = "0.30", optional = true, features = ["abi3-py39"] }
 wasm-bindgen = { version = "0.2", optional = true }
 
