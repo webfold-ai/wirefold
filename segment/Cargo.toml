@@ -5,6 +5,8 @@ edition.workspace = true
 license.workspace = true
 description = "One segmentation API over a document tree: markdown-heading, fixed-window, sentence and structure-aware strategies, with tiling and boundary invariants."
 repository = "https://github.com/webfold-ai/wirefold"
+# The organization's private registry only, never crates.io (see README.md).
+publish = ["freighter"]
 
 [dependencies]
 

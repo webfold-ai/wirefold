@@ -8,8 +8,10 @@ repository = "https://github.com/webfold-ai/wirefold"
 rust-version = "1.90"
 keywords = ["facet", "reflection", "codegen", "bindings", "wirefold"]
 categories = ["encoding", "development-tools"]
+# The organization's private registry only, never crates.io (see README.md).
+publish = ["freighter"]
 
 [dependencies]
-wirefold = { path = "..", default-features = false, features = ["syntax"] }
+wirefold = { version = "0.2.1", path = "..", default-features = false, features = ["syntax"] }
 facet = "0.46"
 facet-value = "0.46"

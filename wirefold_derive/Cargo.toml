@@ -8,6 +8,8 @@ repository = "https://github.com/webfold-ai/wirefold"
 rust-version = "1.89"
 keywords = ["derive", "proc-macro", "wirefold", "zero-copy", "columnar"]
 categories = ["encoding", "data-structures"]
+# The organization's private registry only, never crates.io (see README.md).
+publish = ["freighter"]
 
 [lib]
 proc-macro = true

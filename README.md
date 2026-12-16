@@ -44,6 +44,15 @@ Not verified.
 
 More: [docs/USAGE.md](docs/USAGE.md), [docs/COMPOSITION.md](docs/COMPOSITION.md), [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md).
 
+## Publishing
+
+Crates from this repository go to the organization's private registry, never crates.io:
+`wirefold`, `wirefold_derive`, `wirefold_facet` and `segment` declare `publish = ["freighter"]`,
+where `freighter` is the registry name a developer or CI Cargo config defines (the registry's
+address and credential are not repository content). The release targets are in
+`.caretaker/release-targets.toml`; releases are planned and applied by caretaker at the release
+tag, not by a hand `cargo publish`.
+
 ## Licence
 
 Apache-2.0. See [LICENSE](LICENSE).
