@@ -288,7 +288,7 @@ mod tests {
 
     /// The entire real semgrep-rules corpus (2185 `.yaml`/`.yml` files cloned at
     /// `~/projects/subsume_lint/semgrep-rules`) parses cleanly — this is the same corpus the
-    /// prior anchor-lift/structural-matcher work in `sangsec`/`slint` was measured against.
+    /// prior anchor-lift/structural-matcher work in `talon`/`slint` was measured against.
     /// `#[ignore]`d: depends on a local clone outside this repo, run explicitly to re-verify.
     #[test]
     #[ignore = "depends on a local semgrep-rules clone outside this repo; run explicitly to re-verify"]
