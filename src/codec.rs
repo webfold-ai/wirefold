@@ -5371,6 +5371,7 @@ pub mod syntax {
     mod rdf;
     pub mod otlp;
     pub mod otlp_rdf;
+    pub mod wide_event;
     mod owl_declarations;
     pub use owl_declarations::{owl_declarations, OwlDeclarationKind};
     mod surfaces;
