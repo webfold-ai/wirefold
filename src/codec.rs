@@ -5369,13 +5369,19 @@ pub mod syntax {
     //! `yaml`, `rdf` (Turtle + RDF/XML).
 
     mod rdf;
+    pub mod otlp;
+    pub mod otlp_rdf;
+    mod owl_declarations;
+    pub use owl_declarations::{owl_declarations, OwlDeclarationKind};
     mod surfaces;
     mod yaml;
 
     #[cfg(test)]
     mod tests;
 
-    pub use rdf::{parse_rdfxml, parse_turtle, render_rdfxml, render_turtle};
+    #[cfg(feature="rdf-xml")]
+    pub use rdf::parse_rdfxml_typed;
+    pub use rdf::{parse_nquads_typed, parse_rdfxml, parse_turtle, parse_turtle_typed, render_rdfxml, render_turtle, RdfQuad, RdfTerm, RdfTriple};
     pub use yaml::parse_yaml;
     use yaml::{parse_yaml_parallel, parse_yaml_with, PAR_YAML_CHUNK};
 

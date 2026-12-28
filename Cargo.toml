@@ -20,15 +20,16 @@ categories = ["encoding", "compression"]
 readme = "README.md"
 repository = "https://github.com/webfold-ai/wirefold"
 rust-version = "1.89"
-exclude = [".github/", "deny.toml"]
 # Published to the organization's private registry only, never to crates.io: the
 # registry is named `freighter` in a developer/CI Cargo config (see README.md).
 publish = ["freighter"]
+exclude = [".github/", "deny.toml"]
 
 [dependencies]
 apeiron = { version = "0.2.0", git = "https://github.com/webfold-ai/apeiron", tag = "v0.2.0" }
 wirefold_derive = { version = "0.1.0", path = "wirefold_derive", optional = true }
 serde = { version = "1", default-features = false, features = ["std"], optional = true }
+quick-xml = { version = "0.42", default-features = false, optional = true }
 
 [dev-dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -48,6 +49,7 @@ codec = ["compress"]
 compress = []
 # Collapsed syntax AST (JSON/YAML/TOON/POML/RDF surfaces)
 syntax = ["codec"]
+rdf-xml = ["syntax", "dep:quick-xml"]
 # #[derive(Collapse)] and #[derive(Term)] for columnar zero-copy serialization
 derive = ["codec", "dep:wirefold_derive"]
 # anyhow/thiserror-style Error, Result and Context, plus #[derive(Error)]
@@ -101,3 +103,7 @@ name = "num_correctness"
 # even under `cargo test` so that it finishes in about a minute on 8 cores.
 [profile.dev.package.wirefold]
 opt-level = 3
+
+[[test]]
+name = "rdf_xml_typed"
+required-features = ["rdf-xml"]

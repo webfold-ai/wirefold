@@ -56,6 +56,14 @@ pub mod codec;
 
 pub mod contentid;
 
+/// Stable lexical keys shared by ontology and other wire surfaces.
+pub mod identity;
+
+/// Pure Prisma JSON export coercion and row-accounting helpers.
+#[cfg(feature = "syntax")]
+#[allow(missing_docs)]
+pub mod prisma;
+
 pub mod num;
 
 #[cfg(feature = "serde")]

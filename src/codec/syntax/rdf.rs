@@ -4,6 +4,7 @@
 
 use super::surfaces::{depth_error, MAX_NESTING_DEPTH};
 use super::{Atom, SyntaxError, SyntaxTerm};
+use crate::{Coord, FoldKey};
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Turtle (RDF 1.1 Turtle) and RDF/XML — OWL ontology ingestion surfaces.
@@ -26,6 +27,124 @@ use super::{Atom, SyntaxError, SyntaxTerm};
 /// where each `object_term` is either `B(Str(iri))` for a resource reference
 /// or `B(Str(literal))` for a plain string literal (typed literals carry the
 /// `^^xsd:...` suffix in the string — the ontology walker can split it).
+/// Lossless RDF 1.1 term identity for the supported Turtle subset.
+/// A blank node is scoped to its source document, not a globally named resource.
+/// Term equality is distinct from SPARQL value equality (no numeric coercion).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RdfTerm {
+    Iri(String),
+    Blank { document_scope: String, label: String },
+    Literal { lexical: String, datatype: String, language: Option<String> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RdfTriple {
+    pub subject: RdfTerm,
+    pub predicate: String,
+    pub object: RdfTerm,
+}
+
+// Native Apeiron placement coordinates, not content identities. The Table
+// retains full Eq keys and therefore handles coordinate collisions. Tags
+// distinguish resources, blanks, literals and absent language/graph.
+impl Coord for RdfTerm {
+    fn coord(&self) -> u64 {
+        match self {
+            Self::Iri(iri) => (0u8, iri).coord(),
+            Self::Blank { document_scope, label } => (1u8, (document_scope, label)).coord(),
+            Self::Literal { lexical, datatype, language } => {
+                let lang = language.as_deref().map_or((0u8, ""), |v| (1u8, v));
+                (2u8, (lexical, datatype, lang)).coord()
+            }
+        }
+    }
+    fn coord_keyed(&self, key: FoldKey) -> u64 {
+        match self {
+            Self::Iri(iri) => (0u8, iri).coord_keyed(key),
+            Self::Blank { document_scope, label } => (1u8, (document_scope, label)).coord_keyed(key),
+            Self::Literal { lexical, datatype, language } => {
+                let lang = language.as_deref().map_or((0u8, ""), |v| (1u8, v));
+                (2u8, (lexical, datatype, lang)).coord_keyed(key)
+            }
+        }
+    }
+}
+
+impl Coord for RdfTriple {
+    fn coord(&self) -> u64 {
+        (&self.subject, &self.predicate, &self.object).coord()
+    }
+    fn coord_keyed(&self, key: FoldKey) -> u64 {
+        (&self.subject, &self.predicate, &self.object).coord_keyed(key)
+    }
+}
+
+type RawTerm = (String, u8);
+type RawStatement = (RawTerm, Vec<(String, RawTerm)>);
+
+const XSD_STRING: &str = "http://www.w3.org/2001/XMLSchema#string";
+const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
+const XSD_DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
+const XSD_DOUBLE: &str = "http://www.w3.org/2001/XMLSchema#double";
+const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+const RDF_LANG_STRING: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#langString";
+
+fn absolute_iri(text: String) -> Result<String, SyntaxError> {
+    let Some((scheme, _)) = text.split_once(':') else {
+        return Err(SyntaxError::new("relative IRI unsupported in typed Turtle"));
+    };
+    if !scheme.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+        || !scheme.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+        || text.chars().any(|c| c.is_control() || c.is_whitespace() || matches!(c, '<' | '>' | '"' | '{' | '}' | '|' | '^' | '`' | '\\'))
+    {
+        return Err(SyntaxError::new("invalid or unresolved IRI in typed Turtle"));
+    }
+    Ok(text)
+}
+
+fn typed_term(raw: RawTerm, document_scope: &str) -> Result<RdfTerm, SyntaxError> {
+    let (value, first) = raw;
+    match first {
+        b'"' => {
+            // The existing tokenizer decodes the literal lexical form and appends
+            // the unambiguous closing quote + datatype/lang suffix. rfind handles
+            // decoded embedded quotes without confusing them with the final delimiter.
+            let end = value.rfind('"').ok_or_else(|| SyntaxError::new("literal delimiter"))?;
+            let lexical = value.get(1..end).ok_or_else(|| SyntaxError::new("literal delimiter"))?.to_owned();
+            let tail = &value[end + 1..];
+            let (datatype, language) = if let Some(lang) = tail.strip_prefix('@') {
+                let mut parts = lang.split('-');
+                let head = parts.next().unwrap_or("");
+                if head.is_empty() || !head.bytes().all(|b| b.is_ascii_alphabetic())
+                    || parts.any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_alphanumeric()))
+                {
+                    return Err(SyntaxError::new("invalid language tag"));
+                }
+                (RDF_LANG_STRING.to_owned(), Some(lang.to_ascii_lowercase()))
+            } else if let Some(iri) = tail.strip_prefix("^^") {
+                (absolute_iri(iri.to_owned())?, None)
+            } else if tail.is_empty() {
+                (XSD_STRING.to_owned(), None)
+            } else {
+                return Err(SyntaxError::new("invalid literal suffix"));
+            };
+            Ok(RdfTerm::Literal { lexical, datatype, language })
+        }
+        b'_' if value.starts_with("_:") => Ok(RdfTerm::Blank {
+            document_scope: document_scope.to_owned(), label: value[2..].to_owned(),
+        }),
+        b'+' | b'-' | b'.' | b'0'..=b'9' => {
+            let datatype = if value.contains(['e','E']) { XSD_DOUBLE }
+                else if value.contains('.') { XSD_DECIMAL } else { XSD_INTEGER };
+            Ok(RdfTerm::Literal { lexical: value, datatype: datatype.to_owned(), language: None })
+        }
+        b't' | b'f' if value == "true" || value == "false" => Ok(RdfTerm::Literal {
+            lexical: value, datatype: XSD_BOOLEAN.to_owned(), language: None,
+        }),
+        _ => Ok(RdfTerm::Iri(absolute_iri(value)?)),
+    }
+}
+
 struct TurtleParser<'a> {
     s: &'a [u8],
     pos: usize,
@@ -105,11 +224,6 @@ impl<'a> TurtleParser<'a> {
         }
     }
 
-    fn at_end(&mut self) -> bool {
-        self.ws();
-        self.peek().is_none()
-    }
-
     fn _at_dot(&mut self) -> bool {
         self.ws();
         self.peek() == Some(b'.')
@@ -147,7 +261,24 @@ impl<'a> TurtleParser<'a> {
                         }
                     }
                 }
-                other => out.push(other as char),
+                b'\n' | b'\r' => return Err(SyntaxError::new("newline inside short literal")),
+                other if other.is_ascii() => out.push(other as char),
+                other => {
+                    // Input is &str. Decode only this scalar, not the remaining document.
+                    let width = match other {
+                        0xC2..=0xDF => 2,
+                        0xE0..=0xEF => 3,
+                        0xF0..=0xF4 => 4,
+                        _ => return Err(SyntaxError::new("invalid UTF-8 lead byte")),
+                    };
+                    let start = self.pos - 1;
+                    let end = start + width;
+                    let scalar = self.s.get(start..end)
+                        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+                        .ok_or_else(|| SyntaxError::new("invalid UTF-8 scalar"))?;
+                    out.push_str(scalar);
+                    self.pos = end;
+                }
             }
         }
     }
@@ -182,8 +313,8 @@ impl<'a> TurtleParser<'a> {
                 self.pos += 1;
                 return Ok(s);
             }
-            if b == b'<' {
-                return Err(SyntaxError::new("`<` inside IRI"));
+            if b <= 0x20 || matches!(b, b'<' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`') {
+                return Err(SyntaxError::new("invalid character inside IRI"));
             }
             self.pos += 1;
         }
@@ -192,7 +323,7 @@ impl<'a> TurtleParser<'a> {
 
     /// Read a prefixed name (`prefix:local`) or the `a` shorthand. Returns
     /// the full IRI by expanding against the `prefixes` table.
-    fn read_prefixed(&mut self) -> Result<String, SyntaxError> {
+    fn read_prefixed(&mut self, allow_a: bool) -> Result<String, SyntaxError> {
         let start = self.pos;
         // A prefixed name has the shape `prefix:localname`. We read up to
         // the FIRST non-name character (a name character is alphanumeric,
@@ -205,10 +336,14 @@ impl<'a> TurtleParser<'a> {
                 break;
             }
         }
+        // A PN_LOCAL cannot end in a dot; leave statement terminators untouched.
+        while self.pos > start && self.s[self.pos - 1] == b'.' {
+            self.pos -= 1;
+        }
         let raw = std::str::from_utf8(&self.s[start..self.pos])
             .map_err(|_| SyntaxError::new("non-UTF8 in prefixed name"))?
             .to_string();
-        if raw == "a" {
+        if allow_a && raw == "a" {
             return Ok("http://www.w3.org/1999/02/22-rdf-syntax-ns#type".to_string());
         }
         let (prefix, local) = match raw.split_once(':') {
@@ -246,7 +381,7 @@ impl<'a> TurtleParser<'a> {
                         let dtype = if self.peek() == Some(b'<') {
                             self.read_iri()?
                         } else {
-                            self.read_prefixed()?
+                            self.read_prefixed(false)?
                         };
                         full.push_str("^^");
                         full.push_str(&dtype);
@@ -283,49 +418,60 @@ impl<'a> TurtleParser<'a> {
                         break;
                     }
                 }
+                while self.pos > id_start && self.s[self.pos - 1] == b'.' {
+                    self.pos -= 1;
+                }
+                if self.pos == id_start {
+                    return Err(SyntaxError::new("empty blank node label"));
+                }
                 let id = std::str::from_utf8(&self.s[id_start..self.pos])
                     .map_err(|_| SyntaxError::new("non-UTF8 in blank node label"))?
                     .to_string();
                 Ok((format!("_:{id}"), false))
             }
-            Some(b'a') => {
-                // check it's not part of a longer token
-                let next = self.s.get(self.pos + 1).copied();
-                if next.is_none_or(|c| {
-                    !c.is_ascii_alphanumeric() && c != b'_' && c != b'-' && c != b'.'
-                }) {
-                    self.pos += 1;
-                    Ok((
-                        "http://www.w3.org/1999/02/22-rdf-syntax-ns#type".to_string(),
-                        false,
-                    ))
-                } else {
-                    Ok((self.read_prefixed()?, false))
-                }
+            Some(b't') if self.s[self.pos..].starts_with(b"true")
+                && self.s.get(self.pos + 4).is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'.' | b';' | b',' | b'#')) => {
+                self.pos += 4;
+                Ok(("true".into(), true))
             }
-            Some(b) if b.is_ascii_alphabetic() || b == b'_' => Ok((self.read_prefixed()?, false)),
-            Some(b) if b.is_ascii_digit() || b == b'+' || b == b'-' => {
-                // bare numeric literal: `42`, `-3.14`, `+1e10`
+            Some(b'f') if self.s[self.pos..].starts_with(b"false")
+                && self.s.get(self.pos + 5).is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'.' | b';' | b',' | b'#')) => {
+                self.pos += 5;
+                Ok(("false".into(), true))
+            }
+            Some(b) if b.is_ascii_alphabetic() || b == b'_' || b == b':' =>
+                Ok((self.read_prefixed(false)?, false)),
+            Some(b) if b.is_ascii_digit() || b == b'+' || b == b'-' || b == b'.' => {
                 let start = self.pos;
-                if b == b'+' || b == b'-' {
+                if matches!(self.peek(), Some(b'+' | b'-')) { self.pos += 1; }
+                let int_start = self.pos;
+                while self.peek().is_some_and(|c| c.is_ascii_digit()) { self.pos += 1; }
+                let int_digits = self.pos - int_start;
+                let mut frac_digits = 0;
+                if self.peek() == Some(b'.') {
+                    let dot = self.pos;
                     self.pos += 1;
+                    let frac_start = self.pos;
+                    while self.peek().is_some_and(|c| c.is_ascii_digit()) { self.pos += 1; }
+                    frac_digits = self.pos - frac_start;
+                    if frac_digits == 0 && !matches!(self.peek(), Some(b'e' | b'E')) {
+                        self.pos = dot;
+                    }
                 }
-                while let Some(c) = self.peek() {
-                    if c.is_ascii_digit()
-                        || c == b'.'
-                        || c == b'e'
-                        || c == b'E'
-                        || c == b'+'
-                        || c == b'-'
-                    {
-                        self.pos += 1;
-                    } else {
-                        break;
+                if int_digits + frac_digits == 0 {
+                    return Err(SyntaxError::new("expected numeric literal"));
+                }
+                if matches!(self.peek(), Some(b'e' | b'E')) {
+                    self.pos += 1;
+                    if matches!(self.peek(), Some(b'+' | b'-')) { self.pos += 1; }
+                    let exp_start = self.pos;
+                    while self.peek().is_some_and(|c| c.is_ascii_digit()) { self.pos += 1; }
+                    if self.pos == exp_start {
+                        return Err(SyntaxError::new("missing exponent digits"));
                     }
                 }
                 let n = std::str::from_utf8(&self.s[start..self.pos])
-                    .unwrap_or("")
-                    .to_string();
+                    .map_err(|_| SyntaxError::new("non-UTF8 numeric literal"))?.to_string();
                 Ok((n, true))
             }
             Some(b) => Err(SyntaxError::new(format!(
@@ -340,47 +486,35 @@ impl<'a> TurtleParser<'a> {
     /// terminated by `.`. Multi-predicates via `;`, multi-objects via `,`.
     fn parse_statement(
         &mut self,
-        out: &mut Vec<(String, Vec<(String, String)>)>,
+        out: &mut Vec<RawStatement>,
     ) -> Result<(), SyntaxError> {
         self.ws();
-        let (subject, _is_lit) = self.read_term()?;
-        let mut triples: Vec<(String, String)> = Vec::new();
+        let subject_first = self.peek().ok_or_else(|| SyntaxError::new("missing subject"))?;
+        let (subject, is_lit) = self.read_term()?;
+        if is_lit {
+            return Err(SyntaxError::new("literal cannot be a subject"));
+        }
+        let mut triples: Vec<(String, RawTerm)> = Vec::new();
         loop {
             self.ws();
-            if self.peek() == Some(b'.') {
-                self.pos += 1;
+            // Trailing semicolon(s) are valid only after a predicate/object.
+            if !triples.is_empty() && self.take(b'.') {
                 break;
             }
-            if self.at_end() {
-                break;
+            if !triples.is_empty() && self.take(b';') {
+                continue;
             }
-            // predicate
             let predicate = match self.peek() {
                 Some(b'<') => self.read_iri()?,
-                Some(b'a') => {
-                    let next = self.s.get(self.pos + 1).copied();
-                    if next.is_none_or(|c| {
-                        !c.is_ascii_alphanumeric() && c != b'_' && c != b'-' && c != b'.'
-                    }) {
-                        self.pos += 1;
-                        "http://www.w3.org/1999/02/22-rdf-syntax-ns#type".to_string()
-                    } else {
-                        self.read_prefixed()?
-                    }
-                }
-                Some(b) if b.is_ascii_alphabetic() || b == b'_' => self.read_prefixed()?,
-                Some(b) => {
-                    return Err(SyntaxError::new(format!(
-                        "unexpected `{}` after subject",
-                        b as char
-                    )))
-                }
-                None => return Err(SyntaxError::new("expected predicate, found EOF")),
+                Some(b) if b.is_ascii_alphabetic() || b == b'_' || b == b':' =>
+                    self.read_prefixed(true)?,
+                _ => return Err(SyntaxError::new("expected IRI predicate")),
             };
-            // one or more objects
             loop {
-                let (obj, _is_lit) = self.read_term()?;
-                triples.push((predicate.clone(), obj));
+                self.ws();
+                let first = self.peek().ok_or_else(|| SyntaxError::new("missing object"))?;
+                let (obj, _) = self.read_term()?;
+                triples.push((predicate.clone(), (obj, first)));
                 self.ws();
                 if self.take(b',') {
                     continue;
@@ -389,18 +523,14 @@ impl<'a> TurtleParser<'a> {
             }
             self.ws();
             if self.take(b';') {
-                // more predicates for the same subject
                 continue;
             }
             if self.take(b'.') {
                 break;
             }
-            // neither `;` nor `.` — expect another predicate by inference
-            if self.peek().is_none() {
-                break;
-            }
+            return Err(SyntaxError::new("expected semicolon or statement terminator"));
         }
-        out.push((subject, triples));
+        out.push(((subject, subject_first), triples));
         Ok(())
     }
 
@@ -439,6 +569,7 @@ impl<'a> TurtleParser<'a> {
                     let iri = self.read_iri()?;
                     self.ws();
                     self.expect(b'.')?;
+                    self.prefixes.retain(|(p, _)| p != &label);
                     self.prefixes.push((label, iri));
                     Ok(())
                 }
@@ -456,8 +587,8 @@ impl<'a> TurtleParser<'a> {
     }
 
     /// Parse the whole document into `Bu { subject → Bu { predicate → Fourth(objects) } }`.
-    fn parse_document(mut self) -> Result<SyntaxTerm, SyntaxError> {
-        let mut flat: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    fn parse_flat(mut self) -> Result<Vec<RawStatement>, SyntaxError> {
+        let mut flat: Vec<RawStatement> = Vec::new();
         loop {
             self.ws();
             if self.peek().is_none() {
@@ -469,9 +600,14 @@ impl<'a> TurtleParser<'a> {
             }
             self.parse_statement(&mut flat)?;
         }
+        Ok(flat)
+    }
+
+    fn parse_document(self) -> Result<SyntaxTerm, SyntaxError> {
+        let flat = self.parse_flat()?;
         // merge by subject → by predicate
         let mut subjects: Vec<(String, Vec<(String, Vec<String>)>)> = Vec::new();
-        for (subj, triples) in flat {
+        for ((subj, _), triples) in flat {
             // find or insert subject
             let subj_idx = if let Some(i) = subjects.iter().position(|(s, _)| s == &subj) {
                 i
@@ -480,7 +616,7 @@ impl<'a> TurtleParser<'a> {
                 subjects.len() - 1
             };
             let preds = &mut subjects[subj_idx].1;
-            for (pred, obj) in triples {
+            for (pred, (obj, _)) in triples {
                 let pred_idx = if let Some(i) = preds.iter().position(|(p, _)| p == &pred) {
                     i
                 } else {
@@ -513,6 +649,114 @@ impl<'a> TurtleParser<'a> {
 pub fn parse_turtle(input: &str) -> Result<SyntaxTerm, SyntaxError> {
     let p = TurtleParser::new(input);
     p.parse_document()
+}
+
+/// Parse the supported Turtle subset to typed triples without the legacy string
+/// flattening. Callers supply an already-authorized, immutable document scope;
+/// scope is not derived from blank node labels and cannot confer authorization.
+/// Relative IRIs and unsupported grammar are refused, not guessed. The vector
+/// preserves source assertions (including duplicates); graph storage deduplicates
+/// facts separately from their evidence. Not a complete Turtle conformance claim.
+pub fn parse_turtle_typed(input: &str, document_scope: &str) -> Result<Vec<RdfTriple>, SyntaxError> {
+    if document_scope.is_empty() {
+        return Err(SyntaxError::new("document scope must not be empty"));
+    }
+    let mut triples = Vec::new();
+    for (subject, predicates) in TurtleParser::new(input).parse_flat()? {
+        let subject = typed_term(subject, document_scope)?;
+        if matches!(subject, RdfTerm::Literal { .. }) {
+            return Err(SyntaxError::new("literal cannot be subject"));
+        }
+        for (predicate, object) in predicates {
+            triples.push(RdfTriple {
+                subject: subject.clone(),
+                predicate: absolute_iri(predicate)?,
+                object: typed_term(object, document_scope)?,
+            });
+        }
+    }
+    Ok(triples)
+}
+
+/// RDF dataset statement. None denotes the default graph; graph labels are
+/// themselves RDF resources, scoped blank nodes or absolute IRIs.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RdfQuad {
+    pub triple: RdfTriple,
+    pub graph: Option<RdfTerm>,
+}
+
+impl Coord for RdfQuad {
+    fn coord(&self) -> u64 {
+        match &self.graph {
+            None => (0u8, &self.triple).coord(),
+            Some(graph) => (1u8, (&self.triple, graph)).coord(),
+        }
+    }
+    fn coord_keyed(&self, key: FoldKey) -> u64 {
+        match &self.graph {
+            None => (0u8, &self.triple).coord_keyed(key),
+            Some(graph) => (1u8, (&self.triple, graph)).coord_keyed(key),
+        }
+    }
+}
+
+/// Parse a bounded N-Quads subset in the same typed term representation. No
+/// prefixes, bare numerics, remote resolution, or implicit graph selection.
+/// Blank-node scope comes from the authenticated document ingest caller.
+pub fn parse_nquads_typed(input: &str, document_scope: &str) -> Result<Vec<RdfQuad>, SyntaxError> {
+    const MAX_BYTES: usize = 4_000_000;
+    const MAX_QUADS: usize = 65_536;
+    if document_scope.is_empty() || input.len() > MAX_BYTES {
+        return Err(SyntaxError::new("invalid document scope or N-Quads size limit"));
+    }
+    let mut quads = Vec::new();
+    for line in input.lines() {
+        let mut p = TurtleParser::new(line);
+        p.ws();
+        if p.peek().is_none() { continue; }
+        fn term(p: &mut TurtleParser<'_>, scope: &str, literal: bool) -> Result<RdfTerm, SyntaxError> {
+            p.ws();
+            let first = p.peek().ok_or_else(|| SyntaxError::new("missing N-Quads term"))?;
+            if !matches!(first, b'<' | b'_') && !(literal && first == b'"') {
+                return Err(SyntaxError::new("N-Quads requires explicit IRI, blank node or quoted literal"));
+            }
+            let (value, _) = p.read_term()?;
+            typed_term((value, first), scope)
+        }
+        fn separator(p: &mut TurtleParser<'_>) -> Result<(), SyntaxError> {
+            // The legacy quote reader may already consume a single whitespace.
+            let previous_space = p.pos.checked_sub(1)
+                .and_then(|i| p.s.get(i)).is_some_and(u8::is_ascii_whitespace);
+            if !previous_space && !p.peek().is_some_and(|b| b.is_ascii_whitespace()) {
+                return Err(SyntaxError::new("N-Quads terms require whitespace"));
+            }
+            p.ws();
+            Ok(())
+        }
+        let subject = term(&mut p, document_scope, false)?;
+        separator(&mut p)?;
+        if p.peek() != Some(b'<') { return Err(SyntaxError::new("N-Quads predicate must be IRI")); }
+        let predicate = absolute_iri(p.read_iri()?)?;
+        separator(&mut p)?;
+        let object = term(&mut p, document_scope, true)?;
+        let before_ws = p.pos;
+        p.ws();
+        let graph = if p.peek() == Some(b'.') {
+            None
+        } else {
+            p.pos = before_ws;
+            separator(&mut p)?;
+            Some(term(&mut p, document_scope, false)?)
+        };
+        p.ws();
+        p.expect(b'.')?;
+        p.ws();
+        if p.peek().is_some() { return Err(SyntaxError::new("trailing N-Quads input")); }
+        if quads.len() == MAX_QUADS { return Err(SyntaxError::new("N-Quads statement limit")); }
+        quads.push(RdfQuad { triple: RdfTriple { subject, predicate, object }, graph });
+    }
+    Ok(quads)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1021,8 +1265,13 @@ pub fn render_turtle(term: &SyntaxTerm) -> String {
                 }
                 out.push_str(&format!("<{}>", turtle_escape_iri(pred)));
                 if let SyntaxTerm::Fourth(items) = objs {
+                    let mut first_object = true;
                     for obj in items {
                         if let SyntaxTerm::B(Atom::Str(s)) = obj {
+                            if !first_object {
+                                out.push_str(" ,");
+                            }
+                            first_object = false;
                             out.push_str(&format!(" {}", turtle_format_object(s)));
                         }
                     }
@@ -1105,3 +1354,9 @@ fn escape_xml_text(s: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
 }
+
+#[cfg(feature="rdf-xml")]
+#[path="rdf_xml_typed.rs"]
+mod rdf_xml_typed;
+#[cfg(feature="rdf-xml")]
+pub use rdf_xml_typed::parse_rdfxml_typed;
