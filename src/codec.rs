@@ -9812,3 +9812,7 @@ mod tests {
         assert_eq!(get_at(&enc, 0), None);
     }
 }
+
+/// Bounded borrowed Protocol Buffer framing primitives.
+#[cfg(feature = "codec")]
+pub mod proto_cursor;

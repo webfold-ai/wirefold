@@ -202,7 +202,7 @@ fn is_yaml_noise(line: &str) -> bool {
             }
         }
     }
-    let t = line.trim();
+    let t = line.trim_ascii();
     t.is_empty() || t.starts_with('#') || t == "---" || t == "..."
 }
 
@@ -248,7 +248,7 @@ fn strip_unquoted_comment(s: &str) -> &str {
     let b = s.as_bytes();
     for i in 0..b.len() {
         if b[i] == b'#' && (i == 0 || b[i - 1] == b' ' || b[i - 1] == b'\t') {
-            return s[..i].trim_end();
+            return s[..i].trim_ascii_end();
         }
     }
     s
@@ -431,7 +431,7 @@ impl<'a, B: Build<'a>> YamlParser<'a, B> {
                 self.items.push(item);
                 continue;
             }
-            let rest = content[1..].trim_start();
+            let rest = content[1..].trim_ascii_start();
             let dash_col = indent + (content.len() - rest.len());
             let item = if Self::looks_like_mapping_line(rest) {
                 self.parse_mapping_from_first_line(rest, dash_col)?
@@ -499,8 +499,8 @@ impl<'a, B: Build<'a>> YamlParser<'a, B> {
     ) -> Result<(B::Text, B::Term), SyntaxError> {
         let colon =
             find_key_colon(content).ok_or_else(|| SyntaxError::new("expected 'key: value'"))?;
-        let key = unquote_text::<B>(content[..colon].trim());
-        let rest = content[colon + 1..].trim_start();
+        let key = unquote_text::<B>(content[..colon].trim_ascii());
+        let rest = content[colon + 1..].trim_ascii_start();
         if rest.is_empty() {
             let value = match self.peek_indent() {
                 Some(next) if next > key_indent => self.parse_block(next)?,
@@ -522,7 +522,7 @@ impl<'a, B: Build<'a>> YamlParser<'a, B> {
         s: &'a str,
         key_indent: usize,
     ) -> Result<B::Term, SyntaxError> {
-        let s = s.trim();
+        let s = s.trim_ascii();
         if s.is_empty() {
             return Ok(B::nb());
         }
@@ -545,7 +545,7 @@ impl<'a, B: Build<'a>> YamlParser<'a, B> {
         if s.starts_with('"') || s.starts_with('\'') {
             return Ok(B::string(unquote_text::<B>(s)));
         }
-        Ok(scalar_from_plain::<B>(strip_unquoted_comment(s).trim()))
+        Ok(scalar_from_plain::<B>(strip_unquoted_comment(s).trim_ascii()))
     }
 
     /// Consume every subsequent line indented MORE than `key_indent` as this block scalar's
@@ -558,7 +558,7 @@ impl<'a, B: Build<'a>> YamlParser<'a, B> {
                 break;
             }
             let line = self.lines[self.pos];
-            if line.trim().is_empty() {
+            if line.trim_ascii().is_empty() {
                 raw.push("");
                 self.pos += 1;
                 continue;
@@ -645,7 +645,7 @@ impl FlowParser<'_> {
             }
             Some(b'"') => Ok(SyntaxTerm::B(Atom::Str(self.quoted(b'"')?))),
             Some(b'\'') => Ok(SyntaxTerm::B(Atom::Str(self.quoted(b'\'')?))),
-            _ => Ok(scalar_from_plain::<Owned>(self.plain_until(b",]}").trim())),
+            _ => Ok(scalar_from_plain::<Owned>(self.plain_until(b",]}").trim_ascii())),
         }
     }
     fn seq(&mut self) -> Result<SyntaxTerm, SyntaxError> {
@@ -688,7 +688,7 @@ impl FlowParser<'_> {
                 Some(b'\'') => self.quoted(b'\'')?,
                 // Stop at `,`/`}` too — a flow-mapping entry may have no colon at all (`{UUID}`
                 // means `{UUID: null}`, real YAML's implicit-null-value shorthand).
-                _ => self.plain_until(b":,}").trim().to_string(),
+                _ => self.plain_until(b":,}").trim_ascii().to_string(),
             };
             self.ws();
             let val = if self.peek() == Some(b':') {
