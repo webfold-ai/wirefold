@@ -5363,6 +5363,7 @@ pub mod syntax {
     //! `yaml`, `rdf` (Turtle + RDF/XML).
 
     mod rdf;
+    pub mod wide_event;
     mod surfaces;
     mod yaml;
 
