@@ -4,6 +4,9 @@
 
 use super::surfaces::{depth_error, MAX_NESTING_DEPTH};
 use super::{Atom, SyntaxError, SyntaxTerm};
+use std::collections::BTreeSet;
+
+type FlatTriples = Vec<(String, Vec<(String, String)>)>;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Turtle (RDF 1.1 Turtle) and RDF/XML — OWL ontology ingestion surfaces.
@@ -17,15 +20,15 @@ use super::{Atom, SyntaxError, SyntaxTerm};
 // prefixed), blank nodes (`_:b`), string literals with `^^xsd:` and `@lang`
 // tags, the `a` shorthand for `rdf:type`, `;` for repeated predicates on the
 // same subject, `,` for multiple objects on the same predicate, `.` for
-// statement terminators. Anything more exotic (nested blank-node property
-// lists `[ ... ]`, RDF collections `( ... )`, reified statements) fails
-// loudly — better than a parser that silently mis-lifts an ontology.
+// statement terminators, and bounded nested blank-node property lists `[ ... ]`.
+// RDF collections `( ... )`, relative-IRI resolution and reified statements remain
+// outside this parser's supported subset; this is not a full conformance claim.
 
 /// Turtle parser. The lifted shape:
 /// `Bu { subject_iri → Bu { predicate_iri → Fourth([object_term, ...]) } }`
-/// where each `object_term` is either `B(Str(iri))` for a resource reference
-/// or `B(Str(literal))` for a plain string literal (typed literals carry the
-/// `^^xsd:...` suffix in the string — the ontology walker can split it).
+/// where resources are `B(Str(iri))` and quoted literals are `B(Str("\"lexical\""))`.
+/// The quotes and optional `^^datatype` / `@language` suffix preserve literal identity.
+/// Blank-node labels start with `_:`; anonymous property lists generate collision-free labels.
 struct TurtleParser<'a> {
     s: &'a [u8],
     pos: usize,
@@ -33,6 +36,10 @@ struct TurtleParser<'a> {
     prefixes: Vec<(String, String)>,
     /// `@base <http://...>` declaration, if any.
     base: String,
+    depth: usize,
+    next_blank: usize,
+    reserved_blank_nodes: BTreeSet<String>,
+    generated: FlatTriples,
 }
 
 impl<'a> TurtleParser<'a> {
@@ -42,6 +49,23 @@ impl<'a> TurtleParser<'a> {
             pos: 0,
             prefixes: Vec::new(),
             base: String::new(),
+            depth: 0,
+            next_blank: 0,
+            // Reserving apparent labels inside comments/literals is harmless and avoids
+            // a second lexical parser merely to keep generated labels disjoint.
+            reserved_blank_nodes: input
+                .split("_:")
+                .skip(1)
+                .map(|rest| {
+                    let end = rest
+                        .find(|c: char| {
+                            !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+                        })
+                        .unwrap_or(rest.len());
+                    format!("_:{}", rest[..end].trim_end_matches('.'))
+                })
+                .collect(),
+            generated: Vec::new(),
         }
     }
 
@@ -73,16 +97,6 @@ impl<'a> TurtleParser<'a> {
         }
     }
 
-    fn skip_one_ws(&mut self) {
-        // skip exactly one whitespace character (Turtle allows single
-        // whitespace between tokens but not always comments — handled in ws()).
-        if let Some(b) = self.peek() {
-            if b == b' ' || b == b'\t' || b == b'\r' || b == b'\n' {
-                self.pos += 1;
-            }
-        }
-    }
-
     fn expect(&mut self, c: u8) -> Result<(), SyntaxError> {
         if self.peek() == Some(c) {
             self.pos += 1;
@@ -103,11 +117,6 @@ impl<'a> TurtleParser<'a> {
         } else {
             false
         }
-    }
-
-    fn at_end(&mut self) -> bool {
-        self.ws();
-        self.peek().is_none()
     }
 
     fn _at_dot(&mut self) -> bool {
@@ -147,7 +156,18 @@ impl<'a> TurtleParser<'a> {
                         }
                     }
                 }
-                other => out.push(other as char),
+                b'\n' | b'\r' => return Err(SyntaxError::new("newline in short string literal")),
+                other if other.is_ascii() => out.push(other as char),
+                _ => {
+                    let tail = std::str::from_utf8(&self.s[self.pos - 1..])
+                        .map_err(|_| SyntaxError::new("non-UTF8 literal"))?;
+                    let ch = tail
+                        .chars()
+                        .next()
+                        .ok_or_else(|| SyntaxError::new("missing UTF8 scalar"))?;
+                    self.pos += ch.len_utf8() - 1;
+                    out.push(ch);
+                }
             }
         }
     }
@@ -182,8 +202,8 @@ impl<'a> TurtleParser<'a> {
                 self.pos += 1;
                 return Ok(s);
             }
-            if b == b'<' {
-                return Err(SyntaxError::new("`<` inside IRI"));
+            if b <= b' ' || matches!(b, b'<' | b'"' | b'{' | b'}' | b'|' | b'^' | b'`') {
+                return Err(SyntaxError::new("forbidden character inside IRI"));
             }
             self.pos += 1;
         }
@@ -205,6 +225,10 @@ impl<'a> TurtleParser<'a> {
                 break;
             }
         }
+        // A terminal dot belongs to the statement, not a prefixed name.
+        while self.pos > start && self.s[self.pos - 1] == b'.' {
+            self.pos -= 1;
+        }
         let raw = std::str::from_utf8(&self.s[start..self.pos])
             .map_err(|_| SyntaxError::new("non-UTF8 in prefixed name"))?
             .to_string();
@@ -219,7 +243,7 @@ impl<'a> TurtleParser<'a> {
                 )))
             }
         };
-        for (p, iri) in &self.prefixes {
+        for (p, iri) in self.prefixes.iter().rev() {
             if p == prefix {
                 return Ok(format!("{iri}{local}"));
             }
@@ -237,10 +261,8 @@ impl<'a> TurtleParser<'a> {
             Some(b'"') => {
                 // string literal: `"..."` optionally followed by `^^<type>` or `@lang`
                 let s = self.read_string()?;
-                let mut full = format!("\"{s}\"");
-                self.skip_one_ws();
+                let mut full = quote_turtle_literal(&s);
                 if self.take(b'^') {
-                    self.skip_one_ws();
                     if self.take(b'^') {
                         self.ws();
                         let dtype = if self.peek() == Some(b'<') {
@@ -267,9 +289,33 @@ impl<'a> TurtleParser<'a> {
                         .unwrap_or("")
                         .to_string();
                     full.push('@');
-                    full.push_str(&lang);
+                    if lang.is_empty() || !lang.as_bytes()[0].is_ascii_alphabetic() {
+                        return Err(SyntaxError::new("invalid language tag"));
+                    }
+                    full.push_str(&lang.to_ascii_lowercase());
                 }
                 Ok((full, true))
+            }
+            Some(b'[') => {
+                if self.depth >= MAX_NESTING_DEPTH {
+                    return Err(depth_error());
+                }
+                self.depth += 1;
+                self.pos += 1;
+                let label = loop {
+                    let label = format!("_:wirefold{}", self.next_blank);
+                    self.next_blank += 1;
+                    if self.reserved_blank_nodes.insert(label.clone()) {
+                        break label;
+                    }
+                };
+                let properties = self.read_predicate_objects(b']', true)?;
+                self.expect(b']')?;
+                self.depth -= 1;
+                if !properties.is_empty() {
+                    self.generated.push((label.clone(), properties));
+                }
+                Ok((label, false))
             }
             Some(b'_') => {
                 // blank node label — `_:` followed by alphanumeric / `-` / `_`
@@ -283,6 +329,12 @@ impl<'a> TurtleParser<'a> {
                         break;
                     }
                 }
+                while self.pos > id_start && self.s[self.pos - 1] == b'.' {
+                    self.pos -= 1;
+                }
+                if self.pos == id_start {
+                    return Err(SyntaxError::new("empty blank-node label"));
+                }
                 let id = std::str::from_utf8(&self.s[id_start..self.pos])
                     .map_err(|_| SyntaxError::new("non-UTF8 in blank node label"))?
                     .to_string();
@@ -292,7 +344,7 @@ impl<'a> TurtleParser<'a> {
                 // check it's not part of a longer token
                 let next = self.s.get(self.pos + 1).copied();
                 if next.is_none_or(|c| {
-                    !c.is_ascii_alphanumeric() && c != b'_' && c != b'-' && c != b'.'
+                    !c.is_ascii_alphanumeric() && c != b'_' && c != b'-' && c != b'.' && c != b':'
                 }) {
                     self.pos += 1;
                     Ok((
@@ -303,8 +355,26 @@ impl<'a> TurtleParser<'a> {
                     Ok((self.read_prefixed()?, false))
                 }
             }
-            Some(b) if b.is_ascii_alphabetic() || b == b'_' => Ok((self.read_prefixed()?, false)),
-            Some(b) if b.is_ascii_digit() || b == b'+' || b == b'-' => {
+            Some(b) if b.is_ascii_alphabetic() || b == b':' => {
+                for value in ["true", "false"] {
+                    let end = self.pos + value.len();
+                    if self.s[self.pos..].starts_with(value.as_bytes())
+                        && self.s.get(end).is_none_or(|b| {
+                            b.is_ascii_whitespace() || matches!(b, b'.' | b';' | b',' | b']')
+                        })
+                    {
+                        self.pos = end;
+                        return Ok((value.to_string(), true));
+                    }
+                }
+                Ok((self.read_prefixed()?, false))
+            }
+            Some(b)
+                if b.is_ascii_digit()
+                    || b == b'+'
+                    || b == b'-'
+                    || (b == b'.' && self.s.get(self.pos + 1).is_some_and(u8::is_ascii_digit)) =>
+            {
                 // bare numeric literal: `42`, `-3.14`, `+1e10`
                 let start = self.pos;
                 if b == b'+' || b == b'-' {
@@ -323,9 +393,15 @@ impl<'a> TurtleParser<'a> {
                         break;
                     }
                 }
+                while self.pos > start && self.s[self.pos - 1] == b'.' {
+                    self.pos -= 1;
+                }
                 let n = std::str::from_utf8(&self.s[start..self.pos])
                     .unwrap_or("")
                     .to_string();
+                if n.parse::<f64>().is_err() {
+                    return Err(SyntaxError::new("invalid numeric literal"));
+                }
                 Ok((n, true))
             }
             Some(b) => Err(SyntaxError::new(format!(
@@ -336,71 +412,64 @@ impl<'a> TurtleParser<'a> {
         }
     }
 
-    /// Read one triple-statement: subject, then zero or more (predicate, object-list),
-    /// terminated by `.`. Multi-predicates via `;`, multi-objects via `,`.
-    fn parse_statement(
+    fn read_predicate_objects(
         &mut self,
-        out: &mut Vec<(String, Vec<(String, String)>)>,
-    ) -> Result<(), SyntaxError> {
+        end: u8,
+        allow_empty: bool,
+    ) -> Result<Vec<(String, String)>, SyntaxError> {
+        let mut triples = Vec::new();
         self.ws();
-        let (subject, _is_lit) = self.read_term()?;
-        let mut triples: Vec<(String, String)> = Vec::new();
+        if allow_empty && self.peek() == Some(end) {
+            return Ok(triples);
+        }
         loop {
             self.ws();
-            if self.peek() == Some(b'.') {
-                self.pos += 1;
-                break;
-            }
-            if self.at_end() {
-                break;
-            }
-            // predicate
             let predicate = match self.peek() {
                 Some(b'<') => self.read_iri()?,
-                Some(b'a') => {
-                    let next = self.s.get(self.pos + 1).copied();
-                    if next.is_none_or(|c| {
-                        !c.is_ascii_alphanumeric() && c != b'_' && c != b'-' && c != b'.'
-                    }) {
-                        self.pos += 1;
-                        "http://www.w3.org/1999/02/22-rdf-syntax-ns#type".to_string()
-                    } else {
-                        self.read_prefixed()?
-                    }
+                Some(b) if b.is_ascii_alphabetic() || b == b'_' || b == b':' => {
+                    self.read_prefixed()?
                 }
-                Some(b) if b.is_ascii_alphabetic() || b == b'_' => self.read_prefixed()?,
-                Some(b) => {
-                    return Err(SyntaxError::new(format!(
-                        "unexpected `{}` after subject",
-                        b as char
-                    )))
-                }
-                None => return Err(SyntaxError::new("expected predicate, found EOF")),
+                _ => return Err(SyntaxError::new("expected predicate IRI")),
             };
-            // one or more objects
             loop {
-                let (obj, _is_lit) = self.read_term()?;
-                triples.push((predicate.clone(), obj));
+                let (object, _) = self.read_term()?;
+                triples.push((predicate.clone(), object));
                 self.ws();
-                if self.take(b',') {
-                    continue;
+                if !self.take(b',') {
+                    break;
                 }
-                break;
             }
             self.ws();
-            if self.take(b';') {
-                // more predicates for the same subject
-                continue;
+            if self.peek() == Some(end) {
+                return Ok(triples);
             }
-            if self.take(b'.') {
-                break;
+            if !self.take(b';') {
+                return Err(SyntaxError::new("expected `;` or statement terminator"));
             }
-            // neither `;` nor `.` — expect another predicate by inference
-            if self.peek().is_none() {
-                break;
+            self.ws();
+            while self.take(b';') {
+                self.ws();
+            }
+            if self.peek() == Some(end) {
+                return Ok(triples);
             }
         }
-        out.push((subject, triples));
+    }
+
+    /// Read a complete subject/predicate/object statement, requiring its terminal dot.
+    fn parse_statement(&mut self, out: &mut FlatTriples) -> Result<(), SyntaxError> {
+        self.ws();
+        let property_list_subject = self.peek() == Some(b'[');
+        let (subject, is_literal) = self.read_term()?;
+        if is_literal {
+            return Err(SyntaxError::new("an RDF subject cannot be a literal"));
+        }
+        let triples = self.read_predicate_objects(b'.', property_list_subject)?;
+        self.expect(b'.')?;
+        if !triples.is_empty() {
+            out.push((subject, triples));
+        }
+        out.append(&mut self.generated);
         Ok(())
     }
 
@@ -871,9 +940,10 @@ impl<'a> RdfXmlParser<'a> {
             } else if pred_self_closing {
                 // The `<pred .../>` form — `read_open_tag` already consumed the `/>`,
                 // so pos is past the close. Just push the (predicate, object) pair.
-                if !obj.is_empty() || is_resource {
-                    triples.push((pred.clone(), obj));
+                if !is_resource {
+                    obj = quote_turtle_literal("");
                 }
+                triples.push((pred.clone(), obj));
             } else {
                 // body: text → literal (read until `</pred>`)
                 let text_start = self.pos;
@@ -883,9 +953,26 @@ impl<'a> RdfXmlParser<'a> {
                     }
                     self.pos += 1;
                 }
-                obj = String::from_utf8_lossy(&self.s[text_start..self.pos])
-                    .trim()
-                    .to_string();
+                let text = std::str::from_utf8(&self.s[text_start..self.pos])
+                    .map_err(|_| SyntaxError::new("non-UTF8 RDF literal"))?;
+                if !is_resource {
+                    obj = quote_turtle_literal(text);
+                    if let Some((_, datatype)) =
+                        pred_attrs.iter().find(|(key, _)| key == "rdf:datatype")
+                    {
+                        obj.push_str("^^");
+                        obj.push_str(datatype);
+                    } else if let Some((_, language)) =
+                        pred_attrs.iter().find(|(key, _)| key == "xml:lang")
+                    {
+                        obj.push('@');
+                        obj.push_str(&language.to_ascii_lowercase());
+                    }
+                } else if !text.trim().is_empty() {
+                    return Err(SyntaxError::new(
+                        "RDF resource property cannot also contain literal text",
+                    ));
+                }
                 self.expect_str("</")?;
                 let got = self.read_name()?;
                 self.ws();
@@ -1010,7 +1097,7 @@ pub fn render_turtle(term: &SyntaxTerm) -> String {
             let SyntaxTerm::Bu(preds) = preds else {
                 continue;
             };
-            out.push_str(&format!("<{}>\n", turtle_escape_iri(subj)));
+            out.push_str(&format!("{}\n", turtle_format_object(subj)));
             let mut first = true;
             for (pred, objs) in preds {
                 if first {
@@ -1021,8 +1108,13 @@ pub fn render_turtle(term: &SyntaxTerm) -> String {
                 }
                 out.push_str(&format!("<{}>", turtle_escape_iri(pred)));
                 if let SyntaxTerm::Fourth(items) = objs {
+                    let mut first_object = true;
                     for obj in items {
                         if let SyntaxTerm::B(Atom::Str(s)) = obj {
+                            if !first_object {
+                                out.push_str(" ,");
+                            }
+                            first_object = false;
                             out.push_str(&format!(" {}", turtle_format_object(s)));
                         }
                     }
@@ -1086,11 +1178,50 @@ fn turtle_escape_iri(s: &str) -> String {
 }
 
 fn turtle_format_object(s: &str) -> String {
-    if s.starts_with("_:") || s.starts_with("http") || s.starts_with("urn") || s.contains(':') {
-        format!("<{}>", turtle_escape_iri(s))
-    } else {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    if s.starts_with("_:") {
+        return s.to_string();
     }
+    if s.starts_with('"') {
+        let bytes = s.as_bytes();
+        let mut end = 1;
+        while end < bytes.len() {
+            match bytes[end] {
+                b'\\' => end += 2,
+                b'"' => break,
+                _ => end += 1,
+            }
+        }
+        if let Some(datatype) = s
+            .get(end + 1..)
+            .and_then(|suffix| suffix.strip_prefix("^^"))
+        {
+            return format!("{}^^<{}>", &s[..=end], turtle_escape_iri(datatype));
+        }
+        return s.to_string();
+    }
+    if s == "true" || s == "false" || s.parse::<f64>().is_ok() {
+        return s.to_string();
+    }
+    format!("<{}>", turtle_escape_iri(s))
+}
+
+fn quote_turtle_literal(s: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 fn escape_xml_attr(s: &str) -> String {
