@@ -279,3 +279,22 @@ fn toon_and_csv_sparse_indexes_cannot_amplify_memory() {
 fn render(t: &wirefold::codec::syntax::SyntaxTerm) -> String {
     wirefold::codec::syntax::render_surface(t, Surface::Json)
 }
+
+#[test]
+fn turtle_blank_node_nesting_is_bounded_before_stack_exhaustion() {
+    for n in [1_000usize, 100_000] {
+        let input = format!(
+            "<urn:s> <urn:p> {}<urn:o>{} .",
+            "[ <urn:p> ".repeat(n),
+            " ]".repeat(n)
+        );
+        let msg = err_msg(Surface::Turtle, &input);
+        assert!(msg.contains("depth"), "n={n}: {msg}");
+    }
+    let within = format!(
+        "<urn:s> <urn:p> {}<urn:o>{} .",
+        "[ <urn:p> ".repeat(128),
+        " ]".repeat(128)
+    );
+    assert!(parse_surface(Surface::Turtle, &within).is_ok());
+}
