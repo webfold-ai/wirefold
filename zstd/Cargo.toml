@@ -1,0 +1,10 @@
+[workspace]
+
+[package]
+name = "wirefold-zstd"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.89"
+description = "Bounded dictionary-free Zstandard frame decoding for Wirefold"
+publish = false
