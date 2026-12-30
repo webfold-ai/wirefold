@@ -120,9 +120,9 @@ fn roots(root: &Path) -> R<Vec<String>> {
     Ok(v)
 }
 
-fn regen(root: &Path, check: bool) -> R<()> {
+fn regen(root: &Path, check: bool, compact: bool) -> R<()> {
     let home = home(root);
-    let out = root.join(".box");
+    let out = if compact { root.join(".box/compact") } else { root.join(".box") };
     fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let llbc = out.join("Extracted.llbc");
     let _ = fs::remove_file(&llbc);
@@ -130,6 +130,13 @@ fn regen(root: &Path, check: bool) -> R<()> {
     for r in roots(root)? {
         args.push("--start-from".into());
         args.push(format!("crate::{r}"));
+    }
+    if compact {
+        // These standalone extraction crates have no dependencies or build script.
+        let sysroot = std::env::var("JOIN_SYSROOT").map_err(|_| "missing compact sysroot")?;
+        args.splice(0..1, ["rustc".into(), "--sysroot".into(), sysroot]);
+        args.extend(["--", "--crate-name", "wirefold_extract", "--crate-type", "lib",
+                     "--edition=2021", "lib.rs"].map(String::from));
     }
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     // Charon records `Source:` paths relative to its working directory; pin it.
@@ -219,7 +226,7 @@ fn lean(root: &Path) -> R<Vec<(String, Vec<String>)>> {
 
 fn check(root: &Path, write: bool) -> R<()> {
     setup(root)?;
-    regen(root, true)?;
+    regen(root, true, false)?;
     let theorems = lean(root)?;
     println!("check: GREEN ({} theorems audited, standard axioms only, no sorry)", theorems.len());
     if write {
@@ -235,11 +242,12 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let flag = |f: &str| args.iter().any(|a| a == f);
     let res = match args.first().map(String::as_str) {
+        Some("compact") => setup(&root).and_then(|_| regen(&root, true, true)),
         Some("setup") => setup(&root),
-        Some("regen") => setup(&root).and_then(|_| regen(&root, flag("--check"))),
+        Some("regen") => setup(&root).and_then(|_| regen(&root, flag("--check"), false)),
         Some("lean") => lean(&root).map(|_| ()),
         Some("check") => check(&root, flag("--write-receipt")),
-        _ => Err("usage: wirefold-proofs <setup | regen [--check] | lean | check [--write-receipt]>".into()),
+        _ => Err("usage: wirefold-proofs <compact | setup | regen [--check] | lean | check [--write-receipt]>".into()),
     };
     if let Err(e) = res {
         eprintln!("wirefold-proofs: FAIL: {e}");

@@ -73,3 +73,12 @@ Every theorem is in namespace `wirefold_extract`, uses only `propext`, `Classica
 | value of `rop` (round-to-odd), no panic of `shortest` end to end, `strip_zeros` | | NOT proved |
 | the float result is the SHORTEST and CLOSEST decimal that round-trips | research-grade (Schubfach correctness) | NOT proved: exhaustive `f32` sweep and `f64` differential tests are the evidence |
 | the layout layer (`itoa.rs`, `float.rs`), `u128`/`i128` formatting | | NOT proved: tested |
+
+## Compact extraction on Linux agents
+
+Set `APEIRON_HOME` to an absolute Apeiron checkout with `tools/cloud-proof/focus`.
+Run `proofs/compact.sh --install` once, then `proofs/compact.sh` with the cached
+tools. The host Cargo builds the locked runner. Charon uses the standalone
+extraction crate with the pinned metadata sysroot. The runner compares generated
+Lean byte for byte in a separate staging directory and fails on drift or missing
+output. This command never writes a proof receipt or replaces the Lake audit.
