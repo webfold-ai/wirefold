@@ -8,7 +8,7 @@ use wirefold::content::{
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
-        Some("fixture") if args.len() == 3 => {
+        Some("fixture") if args.len() == 3 || args.len() == 4 => {
             let dir = PathBuf::from(&args[2]);
             std::fs::create_dir(&dir)?;
             // Larger than the existing bounded full-object RASL endpoint.
@@ -16,11 +16,15 @@ fn main() -> Result<()> {
                 .map(|i| ((i * 17 + i / 1024) % 251) as u8)
                 .collect();
             let publisher = Publisher::new(&data);
-            let offset = PAGE * 42;
+            let offset = args
+                .get(3)
+                .map(|v| v.parse())
+                .transpose()?
+                .unwrap_or(PAGE * 42);
             std::fs::write(dir.join("proof"), publisher.encode_page(offset)?)?;
             std::fs::write(
                 dir.join("expected"),
-                &data[offset as usize..(offset + PAGE) as usize],
+                &data[offset as usize..((offset + PAGE).min(data.len() as u64)) as usize],
             )?;
             println!(
                 "{}",
@@ -39,7 +43,9 @@ fn main() -> Result<()> {
             std::fs::write(&args[6], data)?;
         }
         _ => {
-            anyhow::bail!("usage: bao_pages fixture NEW_DIR | verify CID TOTAL OFFSET PROOF OUTPUT")
+            anyhow::bail!(
+                "usage: bao_pages fixture NEW_DIR [OFFSET] | verify CID TOTAL OFFSET PROOF OUTPUT"
+            )
         }
     }
     Ok(())
