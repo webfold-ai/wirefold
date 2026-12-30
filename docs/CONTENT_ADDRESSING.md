@@ -21,3 +21,26 @@ cargo build --locked --features content-addressing --example content_addressing
 ```
 
 The example emits synthetic raw, DRISL/MASL and CAR objects and their identifiers into a new directory. It does not access networks, credentials or production data.
+
+## Bao-authenticated partial retrieval
+
+Enable `bao-ranges` (implies `content-addressing`). The pinned upstream
+`bao` crate provides outboard generation, slice extraction and verification.
+`Publisher` generates independent 64 KiB page proofs of a raw BDASL object.
+`verify_page` authenticates a page against the expected CID, length and
+offset. `verify_range` verifies up to 16 consecutive pages and trims them to
+an exact requested byte range. Invalid, misplaced, truncated and trailing
+proofs fail closed; no partial result is returned on verification failure.
+A publisher currently takes an in-memory input and builds its outboard once;
+a disk-backed streaming publisher remains future work.
+
+A transport may store page proofs at `bao/v1/{cid}/{offset}`. This is an
+application profile, not a standardized RASL endpoint or ordinary HTTP Range.
+The transport may be untrusted; clients must verify before returning bytes.
+The example generates a synthetic object larger than 4 MiB, extracts a page,
+and verifies a received proof using independently supplied CID/length/offset.
+
+```sh
+cargo test --locked --no-default-features --features bao-ranges --test content_addressing
+cargo build --locked --no-default-features --features bao-ranges --example bao_pages
+```

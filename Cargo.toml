@@ -36,6 +36,7 @@ iroh-car = { git = "https://github.com/n0-computer/iroh-car", rev = "d682fac80d1
 cid = { version = "0.11", optional = true }
 sha2 = { version = "0.10", optional = true }
 blake3 = { version = "1.8", optional = true }
+bao = { version = "=0.13.1", optional = true }
 serde_json = { version = "1", optional = true }
 url = { version = "2.5", optional = true }
 time = { version = "=0.3.44", features = ["parsing"], optional = true }
@@ -56,6 +57,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(procmasq_no_export)'] }
 default = ["codec"]
 # Standards-based content addressing, independent of codec and storage.
 content-addressing = ["dep:dasl", "dep:iroh-car", "dep:cid", "dep:sha2", "dep:blake3", "dep:serde", "serde/derive", "dep:serde_json", "dep:url", "dep:time", "dep:anyhow"]
+## Optional authenticated partial retrieval for BDASL.
+bao-ranges = ["content-addressing", "dep:bao"]
 # Zero-copy wire format + universal Term + integer column codec
 codec = ["compress"]
 # Context-mixing entropy coder
@@ -123,3 +126,7 @@ required-features = ["content-addressing"]
 [[example]]
 name = "content_addressing"
 required-features = ["content-addressing"]
+
+[[example]]
+name = "bao_pages"
+required-features = ["bao-ranges"]

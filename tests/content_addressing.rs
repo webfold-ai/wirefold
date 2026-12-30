@@ -158,3 +158,55 @@ fn typed_serde_native_link() {
     assert_eq!(restored, original);
     assert!(cas::decode_typed::<Record>(cas::dasl(&bytes), &bytes).is_err());
 }
+
+#[cfg(feature = "bao-ranges")]
+#[test]
+fn bao_pages_authenticate_partial_ranges() {
+    use wirefold::content::bao_pages::{verify_page, Publisher, PAGE};
+    let data: Vec<u8> = (0..(PAGE * 3 + 19))
+        .map(|i| ((i * 17 + i / 1024) % 251) as u8)
+        .collect();
+    let publisher = Publisher::new(&data);
+    let cid = publisher.cid();
+    assert_eq!(cid, cas::bdasl(&data));
+    let n = data.len() as u64;
+    for offset in [0, PAGE, PAGE * 2, PAGE * 3] {
+        let proof = publisher.encode_page(offset).unwrap();
+        let expected = &data[offset as usize..((offset + PAGE).min(n) as usize)];
+        assert_eq!(verify_page(cid, n, offset, &proof).unwrap(), expected);
+        assert!(verify_page(cid, n + 1, offset, &proof).is_err());
+        assert!(verify_page(cas::bdasl(b"wrong"), n, offset, &proof).is_err());
+        assert!(verify_page(cid, n, offset, &proof[..proof.len() - 1]).is_err());
+        let mut bad = proof.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(verify_page(cid, n, offset, &bad).is_err());
+        let mut trailing = proof.clone();
+        trailing.push(0);
+        assert!(verify_page(cid, n, offset, &trailing).is_err());
+    }
+    assert!(publisher.encode_page(1).is_err());
+    assert!(publisher.encode_page(PAGE * 4).is_err());
+    assert!(verify_page(cid, n, PAGE, &publisher.encode_page(0).unwrap()).is_err());
+}
+
+#[cfg(feature = "bao-ranges")]
+#[test]
+fn bao_multi_page_range() {
+    use wirefold::content::bao_pages::{verify_range, Publisher, PAGE};
+    let data: Vec<u8> = (0..PAGE * 3)
+        .map(|i| ((i + i / 1024) % 251) as u8)
+        .collect();
+    let p = Publisher::new(&data);
+    let a = p.encode_page(0).unwrap();
+    let b = p.encode_page(PAGE).unwrap();
+    let n = data.len() as u64;
+    let start = PAGE - 100;
+    let len = 200;
+    assert_eq!(
+        verify_range(p.cid(), n, start, len, &[&a, &b]).unwrap(),
+        &data[start as usize..(start + len) as usize]
+    );
+    assert!(verify_range(p.cid(), n, start, len, &[&b, &a]).is_err());
+    assert!(verify_range(p.cid(), n, start, len, &[&a]).is_err());
+    assert!(verify_range(p.cid(), n, u64::MAX, 2, &[]).is_err());
+}

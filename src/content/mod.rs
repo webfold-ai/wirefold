@@ -9,6 +9,9 @@ use std::io::Read;
 pub const MAX_BLOCK: usize = 4_000_000;
 /// CAR archive representation and integrity checks.
 pub mod car;
+/// Bao authenticated range proofs for BDASL raw objects.
+#[cfg(feature = "bao-ranges")]
+pub mod bao_pages;
 /// Dynamic discovery response and lookup URL handling.
 pub mod fisl;
 /// Metadata document processing.
