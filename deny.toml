@@ -22,4 +22,8 @@ highlight = "all"
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/webfold-ai/apeiron"]
+allow-git = [
+    "https://github.com/webfold-ai/apeiron",
+    "https://github.com/n0-computer/dasl",
+    "https://github.com/n0-computer/iroh-car",
+]
