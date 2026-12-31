@@ -55,6 +55,7 @@
 pub mod codec;
 
 pub mod contentid;
+pub mod reconcile;
 
 /// Full CID interoperable content-addressed data, separate from legacy ContentId.
 #[cfg(feature = "content-addressing")]

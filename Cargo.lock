@@ -16,11 +16,8 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
 name = "apeiron"
-version = "0.2.0"
-source = "git+https://github.com/webfold-ai/apeiron?tag=v0.2.0#e98d525f3cbe10f8a2a93bf21af235bfc750235e"
-dependencies = [
- "libc",
-]
+version = "0.5.1"
+source = "git+https://github.com/webfold-ai/apeiron?rev=575dc76d9051f018f5a52f464b8bf7c812df88d8#575dc76d9051f018f5a52f464b8bf7c812df88d8"
 
 [[package]]
 name = "arrayvec"
