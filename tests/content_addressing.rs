@@ -227,3 +227,27 @@ fn pinned_dataset_snapshot_projects_to_masl_without_rehashing_links() {
     assert!(snapshot::project_json(cas::dasl(duplicate), duplicate).is_err());
     assert!(snapshot::raw_sha256_digest(&"0".repeat(63)).is_err());
 }
+
+#[cfg(feature = "bao-ranges")]
+#[test]
+fn bao_exact_unaligned_spans_fail_closed() {
+    use wirefold::content::bao_pages::{verify_span, Publisher, MAX_SPAN};
+    let data: Vec<u8> = (0..500_017).map(|i| (i % 251) as u8).collect();
+    let publisher = Publisher::new(&data);
+    for (start, len) in [(1, 8), (65_535, 19), (150_993, 90_002), (500_009, 8)] {
+        let proof = publisher.encode_span(start, len).unwrap();
+        assert_eq!(verify_span(publisher.cid(), data.len() as u64, start, len, &proof).unwrap(),
+            data[start as usize..(start + len) as usize]);
+        let mut corrupt = proof.clone();
+        let n = corrupt.len() - 1;
+        corrupt[n] ^= 1;
+        assert!(verify_span(publisher.cid(), data.len() as u64, start, len, &corrupt).is_err());
+        assert!(verify_span(publisher.cid(), data.len() as u64, start, len, &proof[..proof.len()-1]).is_err());
+        let mut trailing = proof.clone(); trailing.push(0);
+        assert!(verify_span(publisher.cid(), data.len() as u64, start, len, &trailing).is_err());
+        assert!(verify_span(publisher.cid(), data.len() as u64 + 1, start, len, &proof).is_err());
+    }
+    assert!(publisher.encode_span(0, 0).is_err());
+    assert!(publisher.encode_span(u64::MAX, 2).is_err());
+    assert!(publisher.encode_span(0, MAX_SPAN + 1).is_err());
+}
