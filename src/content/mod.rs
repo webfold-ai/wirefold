@@ -18,6 +18,8 @@ pub mod fisl;
 pub mod masl;
 /// RASL URI and vetted HTTPS candidate construction.
 pub mod rasl;
+/// Verified JSON dataset snapshot manifest to MASL projection.
+pub mod snapshot;
 /// Strict canonical CID string. Rejects shortened or sentinel hashes before
 /// calling the pinned upstream parser.
 pub fn parse_cid(s: &str) -> Result<Cid> {
