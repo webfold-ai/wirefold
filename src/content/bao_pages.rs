@@ -8,6 +8,10 @@ use std::io::{Cursor, Read};
 pub const PAGE: u64 = 65_536;
 /// Maximum encoded page proof accepted from any transport.
 pub const MAX_PROOF: usize = 131_072;
+/// Bound arbitrary authenticated spans independently of the object length.
+pub const MAX_SPAN: u64 = 16 * PAGE;
+/// Includes Bao tree paths, chunk-boundary bytes and the length prefix.
+pub const MAX_SPAN_PROOF: usize = MAX_SPAN as usize * 2 + 8192;
 
 /// A publisher holding an outboard for the immutable input.
 pub struct Publisher<'a> {
@@ -33,6 +37,20 @@ impl<'a> Publisher<'a> {
     pub fn cid(&self) -> Cid {
         self.cid
     }
+    /// One upstream Bao slice proof for an arbitrary contiguous span (e.g.
+    /// a Parquet footer or a row-group byte interval). Unlike page transport,
+    /// this does not repeat path material or fetch full aligned pages.
+    pub fn encode_span(&self, start: u64, len: u64) -> Result<Vec<u8>> {
+        span_bounds(self.data.len() as u64, start, len)?;
+        let reader = bao::encode::SliceExtractor::new_outboard(
+            Cursor::new(self.data), Cursor::new(&self.outboard), start, len,
+        );
+        let mut proof = Vec::new();
+        reader.take(MAX_SPAN_PROOF as u64 + 1).read_to_end(&mut proof)?;
+        ensure!(proof.len() <= MAX_SPAN_PROOF, "proof bound");
+        Ok(proof)
+    }
+
     /// Generate one page proof, with a shorter last page.
     pub fn encode_page(&self, offset: u64) -> Result<Vec<u8>> {
         let n = page_len(self.data.len() as u64, offset)?;
@@ -51,6 +69,29 @@ impl<'a> Publisher<'a> {
         Ok(proof)
     }
 }
+fn span_bounds(total: u64, start: u64, len: u64) -> Result<()> {
+    ensure!(len > 0 && len <= MAX_SPAN && start.checked_add(len).is_some_and(|end| end <= total),
+        "range bounds");
+    Ok(())
+}
+
+/// Verify exact bytes against an independently trusted raw BDASL CID and
+/// length. Reject trailing or truncated proof data; return no partial bytes.
+pub fn verify_span(cid: Cid, total: u64, start: u64, len: u64, proof: &[u8]) -> Result<Vec<u8>> {
+    span_bounds(total, start, len)?;
+    ensure!(cid.codec() == Codec::Raw && cid.multihash_type() == Multihash::Blake3
+        && cid.as_bytes().len() == 36, "raw BDASL CID required");
+    ensure!((8..=MAX_SPAN_PROOF).contains(&proof.len()), "proof bound");
+    ensure!(u64::from_le_bytes(proof[..8].try_into()?) == total, "length mismatch");
+    let root = blake3::Hash::from_bytes(cid.hash().try_into()?);
+    let mut decoder = bao::decode::SliceDecoder::new(Cursor::new(proof), &root, start, len);
+    let mut bytes = Vec::with_capacity(len as usize);
+    decoder.read_to_end(&mut bytes)?;
+    ensure!(bytes.len() as u64 == len && decoder.into_inner().position() == proof.len() as u64,
+        "truncated or trailing proof");
+    Ok(bytes)
+}
+
 fn page_len(total: u64, offset: u64) -> Result<u64> {
     ensure!(offset % PAGE == 0 && offset < total, "invalid page offset");
     Ok((total - offset).min(PAGE))
