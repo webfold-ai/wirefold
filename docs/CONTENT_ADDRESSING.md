@@ -101,3 +101,7 @@ media transformation or credential responsibilities.
 ## Dataset snapshot projection
 
 `content::snapshot::project_json` projects an independently SHA-256-pinned dataset JSON manifest into a deterministic MASL/DRISL graph with raw DASL links. It validates manifest bytes, paths, file lengths and digest encodings without reading files. A link is a claim about content, not evidence of possession: verify file bytes on retrieval. Use BDASL for large sparse verified access, RASL for retrieval locations and CAR for portable block exchange. The projection does not replace application-native chunk identities or impose an object-storage layout.
+
+## Exact authenticated spans
+
+`bao_pages::Publisher::encode_span` and `verify_span` accept one contiguous unaligned range up to 1 MiB. Use an independently pinned raw BDASL CID and total length. The proof contains the required Bao tree material and boundary chunks, not an aligned 64 KiB page set. This is useful for archive footers, scientific arrays and columnar data. The current publisher still requires the whole object in memory; a persistent outboard-backed transport is separate. The `bao_pages` example supports `prove-span INPUT OFFSET LENGTH PROOF` and `verify-span CID TOTAL OFFSET LENGTH PROOF OUTPUT`. Tests reject tampering, truncation, trailing bytes and wrong total length.
