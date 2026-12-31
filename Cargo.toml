@@ -30,7 +30,20 @@ apeiron = { version = "0.2.0", git = "https://github.com/webfold-ai/apeiron", ta
 wirefold_derive = { version = "0.1.0", path = "wirefold_derive", optional = true }
 serde = { version = "1", default-features = false, features = ["std"], optional = true }
 
+# Optional interoperability; the legacy codec and ContentId stay unchanged.
+dasl = { git = "https://github.com/n0-computer/dasl", rev = "2cac295525645798d32906f08d5460823f7565cc", optional = true }
+iroh-car = { git = "https://github.com/n0-computer/iroh-car", rev = "d682fac80d10f690cafd204776e912656691929d", optional = true }
+cid = { version = "0.11", optional = true }
+sha2 = { version = "0.10", optional = true }
+blake3 = { version = "1.8", optional = true }
+bao = { version = "=0.13.1", optional = true }
+serde_json = { version = "1", optional = true }
+url = { version = "2.5", optional = true }
+time = { version = "=0.3.44", features = ["parsing"], optional = true }
+anyhow = { version = "1", optional = true }
+
 [dev-dependencies]
+tokio = { version = "1", features = ["rt", "macros"] }
 serde = { version = "1", features = ["derive"] }
 # Property tests with shrinking (tests/properties.rs). No default features: no fork, no timeout, no bit-set.
 proptest = { version = "1", default-features = false, features = ["std"] }
@@ -42,6 +55,10 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(procmasq_no_export)'] }
 
 [features]
 default = ["codec"]
+# Standards-based content addressing, independent of codec and storage.
+content-addressing = ["dep:dasl", "dep:iroh-car", "dep:cid", "dep:sha2", "dep:blake3", "dep:serde", "serde/derive", "dep:serde_json", "dep:url", "dep:time", "dep:anyhow"]
+## Optional authenticated partial retrieval for BDASL.
+bao-ranges = ["content-addressing", "dep:bao"]
 # Zero-copy wire format + universal Term + integer column codec
 codec = ["compress"]
 # Context-mixing entropy coder
@@ -101,3 +118,15 @@ name = "num_correctness"
 # even under `cargo test` so that it finishes in about a minute on 8 cores.
 [profile.dev.package.wirefold]
 opt-level = 3
+
+[[test]]
+name = "content_addressing"
+required-features = ["content-addressing"]
+
+[[example]]
+name = "content_addressing"
+required-features = ["content-addressing"]
+
+[[example]]
+name = "bao_pages"
+required-features = ["bao-ranges"]
