@@ -89,3 +89,11 @@ Wirefold profile. [IPFS interoperability](https://dasl.ing/ipfs.html) needs
 explicit chunking and transport choices; a common CID is not a shared replication
 protocol. Evaluate these only where public discovery or similarity is a real
 requirement. See the upstream specs for current stability and wire details.
+
+[MUXL](https://dasl.ing/muxl.html) is a constrained ISO-BMFF layout for
+reproducible media bytes; consider it for segment distribution after testing
+real decoder interoperability. [S2PA](https://dasl.ing/s2pa.html) extends
+media provenance signing for decentralized identity. Consider it for signed
+capture/export evidence where the identity and revocation policy are explicit.
+Neither is implemented here; neither should substitute for existing codec,
+media transformation or credential responsibilities.
