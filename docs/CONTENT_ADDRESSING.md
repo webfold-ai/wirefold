@@ -97,3 +97,7 @@ media provenance signing for decentralized identity. Consider it for signed
 capture/export evidence where the identity and revocation policy are explicit.
 Neither is implemented here; neither should substitute for existing codec,
 media transformation or credential responsibilities.
+
+## Dataset snapshot projection
+
+`content::snapshot::project_snapshot` projects an independently SHA-256-pinned dataset JSON manifest into a deterministic MASL/DRISL graph with raw DASL links. It validates manifest bytes, paths, file lengths and digest encodings without reading files. A link is a claim about content, not evidence of possession: verify file bytes on retrieval. Use BDASL for large sparse verified access, RASL for retrieval locations and CAR for portable block exchange. The projection does not replace application-native chunk identities or impose an object-storage layout.
