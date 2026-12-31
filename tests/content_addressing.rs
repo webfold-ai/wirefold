@@ -210,3 +210,20 @@ fn bao_multi_page_range() {
     assert!(verify_range(p.cid(), n, start, len, &[&a]).is_err());
     assert!(verify_range(p.cid(), n, u64::MAX, 2, &[]).is_err());
 }
+
+#[test]
+fn pinned_dataset_snapshot_projects_to_masl_without_rehashing_links() {
+    use wirefold::content::snapshot;
+    let body = b"abc";
+    let manifest = br#"{"version":1,"files":[{"path":"data/train.jsonl","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3}]}"#;
+    let expected = cas::dasl(manifest);
+    let (root, metadata) = snapshot::project_json(expected, manifest).unwrap();
+    let cid = masl::resolve(root, &metadata, "/data/train.jsonl").unwrap().unwrap();
+    assert_eq!(cid, cas::dasl(body));
+    assert!(cas::verify(cid, body).is_ok());
+    assert!(cas::verify(cid, b"xyz").is_err());
+    assert!(snapshot::project_json(cas::dasl(b"other"), manifest).is_err());
+    let duplicate = br#"{"version":1,"files":[{"path":"a","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3},{"path":"a","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3}]}"#;
+    assert!(snapshot::project_json(cas::dasl(duplicate), duplicate).is_err());
+    assert!(snapshot::raw_sha256_digest(&"0".repeat(63)).is_err());
+}
