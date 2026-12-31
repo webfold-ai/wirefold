@@ -170,6 +170,8 @@ fn exact_difference_skips_equal_buckets_and_rejects_corruption() {
     };
     let (mut a, aa) = build(&[make(1, 3), make(2, 4)]);
     let (mut b, bb) = build(&[make(1, 3), make(2, 5)]);
+    assert_eq!(a.remote_plan(&b).len(), 1);
+    assert_eq!(a.remote_plan(&b)[0].1, 32);
     let (mut ar, mut br) = (0, 0);
     let got = a
         .difference(

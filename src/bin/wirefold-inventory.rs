@@ -134,6 +134,16 @@ fn main() -> Result<()> {
     match args.as_slice() {
         [_,cmd,dir] if cmd=="build" => build(Path::new(dir)),
         [_,cmd,a,ap,b,bp] if cmd=="diff" => diff(Path::new(a),ap,Path::new(b),bp),
-        _=>Err("usage: wirefold-inventory build NEW_DIR < SHA256_LINES | diff LEFT LEFT_PIN RIGHT RIGHT_PIN".into())
+        [_,cmd,dir,pin] if cmd=="check" => {
+            open(Path::new(dir),pin)?;
+            println!("{pin}");
+            Ok(())
+        }
+        [_,cmd,a,ap,b,bp] if cmd=="plan" => {
+            let x=open(Path::new(a),ap)?; let y=open(Path::new(b),bp)?;
+            for (id,size) in x.remote_plan(&y) { println!("{} {}",hex(id),size); }
+            Ok(())
+        }
+        _=>Err("usage: wirefold-inventory build NEW_DIR < SHA256_LINES | diff LEFT LEFT_PIN RIGHT RIGHT_PIN | plan LEFT LEFT_PIN RIGHT RIGHT_PIN | check DIR PIN".into())
     }
 }

@@ -266,6 +266,16 @@ impl Index {
         }
         self.replace(id[0], ids)
     }
+    /// Remote immutable bucket objects needed for exact reconciliation.
+    /// Only use this with independently trusted roots; count/size are budgets.
+    pub fn remote_plan(&self, remote: &Self) -> Vec<(Id, u64)> {
+        self.meta
+            .iter()
+            .zip(&remote.meta)
+            .filter(|(a, b)| a != b && b.count != 0)
+            .map(|(_, b)| (b.digest, b.count * 32))
+            .collect()
+    }
     /// Compare two independently pinned manifests. Equal bucket digests need
     /// no reads; divergent buckets are fully authenticated before emitting hints.
     /// Results are (local-only, remote-only), not authority to delete or publish.
