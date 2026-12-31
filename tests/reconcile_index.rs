@@ -142,3 +142,54 @@ fn rasl_pinned_inventory() {
     altered[10] ^= 1;
     assert!(rasl::open_inventory(trusted, &altered).is_err());
 }
+
+#[test]
+fn exact_difference_skips_equal_buckets_and_rejects_corruption() {
+    use apeiron::crypto::sha256::sha256;
+    use std::collections::BTreeMap;
+    use wirefold::reconcile::{Error, Index};
+    let make = |x: u8, y: u8| {
+        let mut id = [0; 32];
+        id[0] = x;
+        id[31] = y;
+        id
+    };
+    let build = |items: &[[u8; 32]]| {
+        let mut i = Index::default();
+        let mut blobs = BTreeMap::new();
+        for b in 0..=255u8 {
+            if let Some(obj) = i
+                .replace(b, items.iter().copied().filter(|id| id[0] == b).collect())
+                .unwrap()
+            {
+                blobs.insert(obj.digest, obj.bytes);
+            }
+        }
+        let m = i.manifest();
+        (Index::open(&m, sha256(&m)).unwrap(), blobs)
+    };
+    let (mut a, aa) = build(&[make(1, 3), make(2, 4)]);
+    let (mut b, bb) = build(&[make(1, 3), make(2, 5)]);
+    let (mut ar, mut br) = (0, 0);
+    let got = a
+        .difference(
+            &mut b,
+            |id| {
+                ar += 1;
+                Ok(aa[&id].clone())
+            },
+            |id| {
+                br += 1;
+                Ok(bb[&id].clone())
+            },
+        )
+        .unwrap();
+    assert_eq!(got, (vec![make(2, 4)], vec![make(2, 5)]));
+    assert_eq!((ar, br), (1, 1));
+    a.evict();
+    b.evict();
+    assert_eq!(
+        a.difference(&mut b, |id| Ok(aa[&id].clone()), |_| Ok(vec![0; 32])),
+        Err(Error::Integrity)
+    );
+}

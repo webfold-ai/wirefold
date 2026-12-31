@@ -266,6 +266,45 @@ impl Index {
         }
         self.replace(id[0], ids)
     }
+    /// Compare two independently pinned manifests. Equal bucket digests need
+    /// no reads; divergent buckets are fully authenticated before emitting hints.
+    /// Results are (local-only, remote-only), not authority to delete or publish.
+    pub fn difference(
+        &mut self,
+        remote: &mut Self,
+        mut local_get: impl FnMut(Id) -> Result<Vec<u8>, Error>,
+        mut remote_get: impl FnMut(Id) -> Result<Vec<u8>, Error>,
+    ) -> Result<(Vec<Id>, Vec<Id>), Error> {
+        let mut local_only = Vec::new();
+        let mut remote_only = Vec::new();
+        for b in 0..BUCKETS {
+            if self.meta[b] == remote.meta[b] {
+                continue;
+            }
+            let a = &self.page(b, &mut local_get)?.ids;
+            let z = &remote.page(b, &mut remote_get)?.ids;
+            let (mut i, mut j) = (0, 0);
+            while i < a.len() && j < z.len() {
+                match a[i].cmp(&z[j]) {
+                    std::cmp::Ordering::Less => {
+                        local_only.push(a[i]);
+                        i += 1;
+                    }
+                    std::cmp::Ordering::Greater => {
+                        remote_only.push(z[j]);
+                        j += 1;
+                    }
+                    std::cmp::Ordering::Equal => {
+                        i += 1;
+                        j += 1;
+                    }
+                }
+            }
+            local_only.extend_from_slice(&a[i..]);
+            remote_only.extend_from_slice(&z[j..]);
+        }
+        Ok((local_only, remote_only))
+    }
     /// Drop verified bucket cache, keeping the manifest and aggregate sums.
     pub fn evict(&mut self) {
         self.pages.clear();
