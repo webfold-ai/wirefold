@@ -2,7 +2,7 @@
 use anyhow::{ensure, Result};
 use std::path::PathBuf;
 use wirefold::content::{
-    bao_pages::{verify_page, Publisher, PAGE},
+    bao_pages::{verify_page, verify_span, Publisher, MAX_SPAN_PROOF, PAGE},
     parse_cid,
 };
 fn main() -> Result<()> {
@@ -31,6 +31,25 @@ fn main() -> Result<()> {
                 serde_json::json!({"cid":publisher.cid().to_string(),"total":data.len(),"offset":offset})
             );
         }
+        Some("prove-span") if args.len() == 6 => {
+            let p = PathBuf::from(&args[2]);
+            ensure!(std::fs::metadata(&p)?.len() <= 64 * 1024 * 1024, "input bound");
+            let data = std::fs::read(p)?;
+            let start = args[3].parse()?;
+            let len = args[4].parse()?;
+            let publisher = Publisher::new(&data);
+            let proof = publisher.encode_span(start, len)?;
+            std::fs::write(&args[5], &proof)?;
+            println!("{}", serde_json::json!({"cid":publisher.cid().to_string(),
+                "total":data.len(),"offset":start,"length":len,"proof_bytes":proof.len()}));
+        }
+        Some("verify-span") if args.len() == 8 => {
+            let p = PathBuf::from(&args[6]);
+            ensure!(std::fs::metadata(&p)?.len() <= MAX_SPAN_PROOF as u64, "proof bound");
+            let data = verify_span(parse_cid(&args[2])?, args[3].parse()?,
+                args[4].parse()?, args[5].parse()?, &std::fs::read(p)?)?;
+            std::fs::write(&args[7], data)?;
+        }
         Some("verify") if args.len() == 7 => {
             let p = PathBuf::from(&args[5]);
             ensure!(std::fs::metadata(&p)?.len() <= 131072, "proof bound");
@@ -44,7 +63,7 @@ fn main() -> Result<()> {
         }
         _ => {
             anyhow::bail!(
-                "usage: bao_pages fixture NEW_DIR [OFFSET] | verify CID TOTAL OFFSET PROOF OUTPUT"
+                "usage: bao_pages fixture NEW_DIR [OFFSET] | verify CID TOTAL OFFSET PROOF OUTPUT | prove-span INPUT OFFSET LENGTH PROOF | verify-span CID TOTAL OFFSET LENGTH PROOF OUTPUT"
             )
         }
     }
