@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Independent finite-state explorer mirroring Delta.tla, not a TLC execution."""
+from transfer_guard import require_limits
+require_limits()
+
 from collections import deque
 from itertools import product
 import json

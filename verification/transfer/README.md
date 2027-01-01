@@ -1,5 +1,12 @@
 # Bounded shared transfer and publication contract
 
+For the manual commands below, start one capped shell at the checkout
+root with `bash tools/ci-memory.sh bash`, then use the working directory shown
+for each command. Exit the shell when finished to record the
+combined peak and OOM counters. Direct Python checks require the same
+kernel limits as the shell runners and refuse optimized Python.
+
+
 The optional fastcdc-transfer feature uses upstream FastCDC v2020
 4.0.1 with a 16/64/256 KiB min/target/max profile. The three CLI argument
 lists are unchanged. Build only the transfer features on small machines.
@@ -39,7 +46,7 @@ on reused groups cover the whole group and may include earlier work.
 The hosted release job also runs `bash verification/transfer/ci-paired.sh`
 on PR 45 after the locked build. It fetches exact Difffold and Xdelta
 commits, checks every corpus input against revision-pins.txt and compares
-15 orders per revision on tmpfs. Every transfer carries the complete
+31 orders per revision on tmpfs. Every transfer carries the complete
 manifest and 195 pin bytes. The workflow log contains the raw CSV.
 
 ## Compatibility
@@ -185,7 +192,8 @@ See the [WFD2 run record](RUN-v2.md) and [raw pairs](paired-v2.csv).
 ## Native verification of the parser, pin checks and publication
 
 From verification/transfer, with Kani 0.69.0 and CBMC 6.11.0 available,
-run the production Rust operations directly. The SHA check needs a checkout
+run the production Rust operations directly. The SHA block check uses Z3 via CBMC. On hosted Ubuntu it can unpack the
+solver in a temporary directory. The SHA check needs a checkout
 of the Apeiron revision in Cargo.lock. hash.sh rejects a mismatched file.
 
 ```sh

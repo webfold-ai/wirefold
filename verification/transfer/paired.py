@@ -1,4 +1,7 @@
 """Paired CLI benchmark. Run with dfdiff wirefold-inventory upstream xdelta3."""
+from transfer_guard import require_limits
+require_limits()
+
 import csv
 import hashlib
 import itertools

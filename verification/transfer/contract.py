@@ -1,4 +1,7 @@
 """Linux integration controls. Pass dfdiff and wirefold-inventory paths."""
+from transfer_guard import require_limits
+require_limits()
+
 import copy
 import hashlib
 import json

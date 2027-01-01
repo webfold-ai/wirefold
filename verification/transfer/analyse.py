@@ -1,4 +1,7 @@
 """Audit and analyse paired.py CSVs. No third-party packages required."""
+from transfer_guard import require_limits
+require_limits()
+
 import csv
 import itertools
 import math

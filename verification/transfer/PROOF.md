@@ -67,11 +67,11 @@ translation or replacement result type is used by this route.
 
 The independently retained full command, bash extract.sh, loads the
 umbrella Aeneas and Mathlib environment and now checks the same refinement
-and replay proofs in one Lean invocation. That dependency integration
-remains unverified here. A previous import was killed and the workspace
-lacked room for the full toolchain and cache on this run. The scoped
-result depends on source selection and pinned compiled modules. Run the
-full command separately on a provisioned proof host.
+and replay proofs in one Lean invocation. The [hosted full run](https://github.com/webfold-ai/wirefold/actions/runs/53202753821/job/164753520250)
+checked the umbrella environment and all seven axiom gates. The measured
+cgroup peak was 6,445,080,576 bytes with zero OOM kills. This supersedes
+the earlier interrupted import. The scoped result still depends on
+source selection and pinned compiled modules.
 
 Replay is a model of decoded mode-1 commands. Only the extent guard was
 extracted from Rust. The theorem assumes successful traces. It does not
@@ -79,6 +79,34 @@ prove parser completeness, encoder termination, FastCDC, raw or periodic
 byte reconstruction, cryptographic authentication, filesystem durability
 or refinement of the entire Rust interpreter. The native tests and
 bounded publication models cover separate claims.
+
+## Rust checks outside the extraction
+
+Run `bash bounded.sh` and `bash hash.sh /path/to/pinned/apeiron` with
+the same memory guard. Each Kani invocation must report success.
+
+- `check_header.rs` checks the production command header against a
+  positional specification for arbitrary suffix length, output position,
+  limit and base length on the host word size. Only eight bytes are
+  relevant because each of the two integers consumes at most four.
+  The accepted step decreases both remaining lengths and agrees on
+  the source interval or literal length. `check_program.rs` separately
+  checks the actual loop and visitor over streams up to six bytes.
+- `compression.rs` is appended to the exact Apeiron SHA-256 source after
+  verifying its digest. It checks one block and initial chaining state
+  against a 16-word circular schedule. The constant table is shared.
+  Padding is tested separately with an observer through 127 bytes.
+  The compression and known-answer harnesses disable extra assertion
+  reachability queries. This leaves multi-block composition and accelerated
+  sha2 backends outside the result.
+- `check_publication_order.rs` calls the Rust reservation and publication
+  functions. Reservation uses attempt numbers as distinct names. Each
+  create-new call may collide, fail or return a handle. The publication
+  check assumes exclusive linking. `publication.py` uses the real CLI and
+  Linux syscalls for injected errors, pre-existing symlinks, exhaustion
+  and a destination matching the first staging name. These checks assume
+  a trusted, stable, case-sensitive directory, with no hostile renames
+  or aliasing. They do not model recovery from power loss.
 
 ## Reproduction identifiers
 

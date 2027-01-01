@@ -32,6 +32,25 @@ pub fn authentic(
     actual == expected
 }
 
+/// Reserve a private staging name without ever opening the destination.
+/// A collision retries. Any other creation error stops the operation.
+pub fn reserve<P, F, E>(
+    candidate: impl Fn(u32) -> P,
+    is_output: impl Fn(&P) -> bool,
+    create: impl Fn(&P) -> Result<Option<F>, E>,
+) -> Result<Option<(P, F)>, E> {
+    for attempt in 0..100 {
+        let path = candidate(attempt);
+        if is_output(&path) {
+            continue;
+        }
+        if let Some(file) = create(&path)? {
+            return Ok(Some((path, file)));
+        }
+    }
+    Ok(None)
+}
+
 /// Errors before and after the exclusive link have different recovery rules.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PublicationError<E> {

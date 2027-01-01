@@ -1,4 +1,7 @@
 """Real CLI tests for v3 prefix data, three external digests and publication."""
+from transfer_guard import require_limits
+require_limits()
+
 import hashlib
 import os
 import subprocess

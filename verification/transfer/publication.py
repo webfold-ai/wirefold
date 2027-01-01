@@ -1,4 +1,7 @@
 """Linux syscall failure checks for the production apply path. Run under ci-memory.sh."""
+from transfer_guard import require_limits
+require_limits()
+
 import hashlib
 import subprocess
 import sys
@@ -47,6 +50,40 @@ with tempfile.TemporaryDirectory() as work:
             assert path.read_bytes() == target
             path.unlink()
         print("fault verified", call, occurrence, "visible", linked)
+
+    # exec preserves the child's pid. Occupy its staging names before
+    # starting the actual CLI, including a symlink to a protected file.
+    victim = root / "victim"
+    victim.write_bytes(b"must survive")
+    for count, alias in [(99, False), (100, False), (0, True)]:
+        child = """
+import os, sys
+from pathlib import Path
+count, alias, *args = sys.argv[1:]
+name = lambda i: Path(f'.wirefold-delta-{os.getpid()}-{i}')
+for i in range(int(count)):
+    name(i).symlink_to('victim')
+if int(alias):
+    args[-1] = str(name(0))
+os.execv(args[0], args)
+"""
+        proc = subprocess.Popen([sys.executable, "-c", child, str(count), str(int(alias)), *args],
+                                cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        _, err = proc.communicate(timeout=30)
+        output = root / (f".wirefold-delta-{proc.pid}-0" if alias else "out")
+        assert victim.read_bytes() == b"must survive"
+        if count == 100:
+            assert proc.returncode == 1 and b"temporary file collision" in err, err
+            assert not output.exists()
+        else:
+            assert proc.returncode == 0 and output.read_bytes() == target, err
+            assert output.stat().st_mode & 0o777 == 0o600
+            output.unlink()
+        stages = list(root.glob(".wirefold-delta-*"))
+        assert len(stages) == count and all(p.is_symlink() for p in stages)
+        for path in stages:
+            path.unlink()
+        print("stage collisions verified", count, "destination aliases candidate", alias)
 
     # The pipelined path must discard even a fully written candidate if
     # the target digest fails, with no surviving staging or destination name.

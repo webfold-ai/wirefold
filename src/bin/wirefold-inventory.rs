@@ -340,29 +340,24 @@ fn publish_with_staging(
 ) -> Result<()> {
     let parent = parent_of(output);
     let directory = fs::File::open(parent)?;
-    let mut temporary = None;
-    for attempt in 0..100 {
-        let path = parent.join(format!(".wirefold-delta-{}-{attempt}", std::process::id()));
-        if path.file_name() == output.file_name() {
-            continue;
-        }
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        match options.open(&path) {
-            Ok(file) => {
-                temporary = Some((path, file));
-                break;
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e.into()),
-        }
+    use wirefold::transfer::edges::{publish, reserve, PublicationError::*};
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    use wirefold::transfer::edges::{publish, PublicationError::*};
+    let pid = std::process::id();
+    let temporary = reserve(
+        |attempt| parent.join(format!(".wirefold-delta-{pid}-{attempt}")),
+        |path| path.file_name() == output.file_name(),
+        |path| match options.open(path) {
+            Ok(file) => Ok(Some(file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+            Err(e) => Err(e),
+        },
+    )?;
     let (path, file) = temporary.ok_or("temporary file collision")?;
     match publish(
         file,

@@ -1,4 +1,7 @@
 """Run with CACHE dfdiff wirefold-inventory upstream xdelta3 [REPEATS]."""
+from transfer_guard import require_limits
+require_limits()
+
 import csv, hashlib, io, json, os, random, subprocess, sys, tarfile, tempfile, time
 from pathlib import Path
 

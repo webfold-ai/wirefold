@@ -1,4 +1,7 @@
 """Independent finite-word check of the extent arithmetic, including wrap mutants."""
+from transfer_guard import require_limits
+require_limits()
+
 import z3
 
 for bits in (32, 64):

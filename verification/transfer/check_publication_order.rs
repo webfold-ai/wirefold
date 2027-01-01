@@ -112,3 +112,45 @@ fn no_clobber() {
     assert!(matches!(result, Err(PublicationError::Unpublished(()))) == !installed);
     assert!(staged.get().is_some() == (write && !cleanup));
 }
+
+// Each candidate is identified by its attempt number. The output can
+// equal any one candidate, or none. The open call may independently
+// report a collision, a fatal error or an exclusive handle each time.
+#[kani::proof]
+#[kani::unwind(102)]
+fn private_reservation() {
+    use std::cell::Cell;
+    let output: u32 = kani::any();
+    let attempts = Cell::new(0);
+    let opened = Cell::new(0);
+    let terminal = Cell::new(None);
+    let actual = reserve(
+        |i| {
+            assert!(terminal.get().is_none() && i < 100 && i == attempts.get());
+            attempts.set(i + 1);
+            i
+        },
+        |&p| p == output,
+        |&p| {
+            assert!(p != output && p + 1 == attempts.get());
+            opened.set(opened.get() + 1);
+            match kani::any::<u8>() {
+                0 => Ok(None),
+                1 => {
+                    terminal.set(Some(Err(p)));
+                    Err(p)
+                }
+                _ => {
+                    let handle: u64 = kani::any();
+                    terminal.set(Some(Ok(Some((p, handle)))));
+                    Ok(Some(handle))
+                }
+            }
+        },
+    );
+    assert!(opened.get() + u32::from(output < attempts.get()) == attempts.get());
+    assert!(actual == terminal.get().unwrap_or(Ok(None)));
+    if actual == Ok(None) {
+        assert!(attempts.get() == 100);
+    }
+}

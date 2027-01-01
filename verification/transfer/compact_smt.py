@@ -1,4 +1,7 @@
 """WFD2 integer and fallback model. Requires z3-solver. No cryptographic assumptions."""
+from transfer_guard import require_limits
+require_limits()
+
 from z3 import And, BitVec, BitVecVal, Extract, If, LShR, Or, Solver, ULE, ULT, ZeroExt, sat, unsat
 
 

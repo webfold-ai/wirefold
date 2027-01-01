@@ -1,4 +1,7 @@
 """Linux wait4 RSS (KiB). Small parent, sparse zero files, full-size output."""
+from transfer_guard import require_limits
+require_limits()
+
 import hashlib
 import os
 from pathlib import Path

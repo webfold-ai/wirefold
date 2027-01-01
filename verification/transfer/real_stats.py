@@ -1,4 +1,7 @@
 """Paired summaries. Timing repetitions are not independent revisions."""
+from transfer_guard import require_limits
+require_limits()
+
 import csv
 import itertools
 import math
