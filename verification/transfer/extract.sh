@@ -25,5 +25,10 @@ if [[ ${1:-} == --extract-only ]]; then
     echo "Extraction only. Lean checks skipped."
     exit 0
 fi
+bash word.sh
+if [[ ${1:-} == --word ]]; then
+    echo "Extraction and translated finite-word check only. Full Aeneas import skipped."
+    exit 0
+fi
 model="$PWD/Extent.lean"
-(cd "$root/proofs/lean" && lake env lean "$model" && lake env lean "$generated")
+(cd "$root/proofs/lean" && lake env lean -j1 "$model" && lake env lean -j1 "$generated")

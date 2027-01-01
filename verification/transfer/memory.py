@@ -23,16 +23,32 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-print("mib,pack_kib,apply_kib", flush=True)
+os.environ["WIREFOLD_DELTA_FORMAT"] = "v2"
+print("mib,case,pack_kib,apply_kib", flush=True)
 for size in [1, 16, 64]:
-    with tempfile.TemporaryDirectory() as tmp:
-        os.chdir(tmp)
-        with open("base", "wb") as f:
-            f.truncate(size * 1024**2)
-        pin = digest("base")
-        pack = measure("pack", "base", "base", "dir")
-        mp = digest("dir/manifest")
-        assert Path("stdout").read_text().strip() == mp
-        apply = measure("apply", "base", "dir", mp, pin, pin, "restored")
-        assert digest("restored") == pin
-        print(size, pack, apply, sep=",", flush=True)
+    for case, mode in [("same", 3), ("insert", 1), ("raw", 0)]:
+        with tempfile.TemporaryDirectory() as tmp:
+            os.chdir(tmp)
+            total = size * 1024**2
+            with open("base", "wb") as f:
+                f.truncate(total - (case == "insert"))
+            with open("target", "wb") as f:
+                f.truncate(total)
+                if case == "insert":
+                    f.seek(total // 2)
+                    f.write(b"x")
+                if case == "raw":
+                    # Exercise an unmatched 64 MiB payload without buffering
+                    # it in this launcher or triggering a periodic XOR.
+                    f.seek(0)
+                    for _ in range(size):
+                        f.write(bytes(range(256)) * 4096)
+            bp, tp = digest("base"), digest("target")
+            pack = measure("pack", "base", "target", "dir")
+            with open("dir/manifest", "rb") as f:
+                assert f.read(5) == b"WFD2" + bytes([mode])
+            mp = digest("dir/manifest")
+            assert Path("stdout").read_text().strip() == mp
+            apply = measure("apply", "base", "dir", mp, bp, tp, "restored")
+            assert digest("restored") == tp
+            print(size, case, pack, apply, sep=",", flush=True)

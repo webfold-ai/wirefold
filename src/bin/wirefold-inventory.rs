@@ -214,6 +214,12 @@ fn chunk_plan(input: &Path) -> Result<()> {
 fn delta_pack(base: &Path, target: &Path, dir: &Path) -> Result<()> {
     let old = read_bounded(base, wirefold::transfer::MAX_BYTES as u64)?;
     let new = read_bounded(target, wirefold::transfer::MAX_BYTES as u64)?;
+    match std::env::var_os("WIREFOLD_DELTA_FORMAT").as_deref() {
+        Some(v) if v == "v1" => {}
+        None => return compact_pack(&old, &new, dir),
+        Some(v) if v == "v2" => return compact_pack(&old, &new, dir),
+        _ => return Err("WIREFOLD_DELTA_FORMAT must be v1 or v2".into()),
+    }
     let (plan, literals) = wirefold::transfer::delta(&old, &new)?;
     let manifest = serde_json::to_vec(&plan)?;
     wirefold::transfer::verify_pack(&old, &new, &plan, &literals)?;
@@ -232,6 +238,19 @@ fn delta_pack(base: &Path, target: &Path, dir: &Path) -> Result<()> {
 }
 
 #[cfg(feature = "fastcdc-transfer")]
+fn compact_pack(base: &[u8], target: &[u8], dir: &Path) -> Result<()> {
+    let packet = wirefold::transfer::compact::encode(base, target)?;
+    let pin = packet.pin();
+    fs::create_dir(dir)?;
+    fs::File::open(parent_of(dir))?.sync_all()?;
+    let (prefix, body) = packet.parts();
+    publish_parts(&dir.join("manifest"), prefix, body)?;
+    writeln!(io::stdout().lock(), "{}", hex(pin))
+        .map_err(|e| format!("pack published, pin delivery failed: {e}"))?;
+    Ok(())
+}
+
+#[cfg(feature = "fastcdc-transfer")]
 fn delta_apply(
     base: &Path,
     dir: &Path,
@@ -241,7 +260,30 @@ fn delta_apply(
     output: &Path,
 ) -> Result<()> {
     let old = read_bounded(base, wirefold::transfer::MAX_BYTES as u64)?;
-    let manifest = read_bounded(&dir.join("manifest"), 2 * 1024 * 1024)?;
+    use wirefold::transfer::{compact, MAX_BYTES};
+    let path = dir.join("manifest");
+    let mut prefix = [0; 5];
+    fs::File::open(&path)?.read_exact(&mut prefix)?;
+    let max = if &prefix == compact::RAW {
+        MAX_BYTES + compact::RAW.len()
+    } else {
+        2 * 1024 * 1024
+    };
+    let manifest = read_bounded(&path, max as u64)?;
+    if manifest.starts_with(b"WFD2") {
+        let bytes = compact::decode(
+            &old,
+            &manifest,
+            parse(pin)?,
+            parse(bp)?,
+            parse(tp)?,
+            MAX_BYTES,
+        )?;
+        return publish_new(output, &bytes);
+    }
+    if manifest.len() > 2 * 1024 * 1024 {
+        return Err("legacy manifest bound".into());
+    }
     if sha256(&manifest) != parse(pin)? {
         return Err("delta manifest pin".into());
     }
@@ -268,6 +310,11 @@ fn parent_of(path: &Path) -> &Path {
 // No code after the successful link removes or replaces the destination.
 #[cfg(feature = "fastcdc-transfer")]
 fn publish_new(output: &Path, bytes: &[u8]) -> Result<()> {
+    publish_parts(output, &[], bytes)
+}
+
+#[cfg(feature = "fastcdc-transfer")]
+fn publish_parts(output: &Path, prefix: &[u8], bytes: &[u8]) -> Result<()> {
     let parent = parent_of(output);
     let directory = fs::File::open(parent)?;
     let mut temporary = None;
@@ -294,6 +341,7 @@ fn publish_new(output: &Path, bytes: &[u8]) -> Result<()> {
     }
     let (path, mut file) = temporary.ok_or("temporary file collision")?;
     let publish = (|| -> io::Result<()> {
+        file.write_all(prefix)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
