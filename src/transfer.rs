@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 /// Maximum input or output in this in-memory adapter.
 pub const MAX_BYTES: usize = 64 * 1024 * 1024;
 /// The pinned FastCDC v2020 profile (min/target/max bytes).
-pub const PROFILE: (u32, u32, u32) = (16384, 65536, 262144);
+pub const PROFILE: (usize, usize, usize) = (16384, 65536, 262144);
 const MAX_OPS: usize = MAX_BYTES / 16384 + 1;
 /// SHA-256 content identity.
 pub type Digest = [u8; 32];
@@ -139,7 +139,7 @@ pub fn apply(
     let mut total = 0usize;
     for op in &descriptor.ops {
         let len = op.length();
-        anyhow::ensure!(len > 0 && len <= PROFILE.2 as usize, "chunk length");
+        anyhow::ensure!(len > 0 && len <= PROFILE.2, "chunk length");
         total = total.checked_add(len).ok_or_else(|| anyhow::anyhow!("output overflow"))?;
         anyhow::ensure!(total <= descriptor.size, "output extent");
         if let Op::Copy(c) = op {
