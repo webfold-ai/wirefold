@@ -49,6 +49,13 @@ run_phase() {
     exit "$status"
 }
 
+# Cargo can spawn many tools. Refuse to put each in an independent
+# scope because their combined memory would then escape the phase cap.
+if [[ $1 == --require ]]; then
+    shift
+    bounded || { echo "Run the entire build under bash tools/ci-memory.sh cargo ..." >&2; exit 1; }
+    exec "$@"
+fi
 if [[ $1 == --verify ]]; then
     shift
     run_phase "$@"

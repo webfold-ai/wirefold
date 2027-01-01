@@ -58,7 +58,10 @@ echo 0 > cg/job/memory.swap.max
 echo 4294967296 > cg/job/memory.max
 bash guard true
 if bash guard bash -c 'echo "oom_kill 1" > cg/job/memory.events'; then exit 1; fi
+bash guard --require true
 echo '0::/' > member
+rm -f started
+if bash guard --require touch started || [[ -e started ]]; then exit 1; fi
 refuse
 rm cg/cgroup.controllers
 refuse

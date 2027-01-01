@@ -39,6 +39,9 @@ jobs:
           persist-credentials: false
       - name: Test library, build inventory and check with the default codec
         run: bash verification/transfer/locked.sh
+      - name: Compare pinned real release pairs with upstream FastCDC and Xdelta
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 45
+        run: bash verification/transfer/ci-paired.sh
 
   rust:
     name: Rust checks
@@ -48,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+        run: bash tools/ci-memory.sh rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - name: Test the memory guard
         run: bash tools/test-ci-memory.sh
       - name: Check formatting
@@ -72,9 +75,9 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component clippy
+        run: bash tools/ci-memory.sh rustup toolchain install stable --profile minimal --component clippy
       - name: Install TypeScript
-        run: npm install --global typescript
+        run: bash tools/ci-memory.sh npm install --global typescript
       - name: Clippy
         run: bash tools/ci-memory.sh cargo clippy --locked -p wirefold_facet --all-targets -- -D warnings
       - name: Test (Python, Go and TypeScript must be present)
@@ -90,7 +93,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
+        run: bash tools/ci-memory.sh rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
       - name: Clippy
         run: bash tools/ci-memory.sh cargo clippy --locked -p wirefold_bindings --features python --all-targets -- -D warnings
       - name: Rust tests
@@ -104,7 +107,7 @@ jobs:
       - name: WebAssembly module and its tests
         run: |
           bash tools/ci-memory.sh wirefold_bindings/scripts/build-wasm.sh
-          node wirefold_bindings/tests/wasm/test.mjs
+          bash tools/ci-memory.sh node wirefold_bindings/tests/wasm/test.mjs
 
   msrv:
     name: MSRV 1.89
@@ -114,7 +117,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust 1.89
-        run: rustup toolchain install 1.89.0 --profile minimal
+        run: bash tools/ci-memory.sh rustup toolchain install 1.89.0 --profile minimal
       - name: Check
         run: bash tools/ci-memory.sh cargo +1.89.0 check --locked --all-features
 
@@ -126,7 +129,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+        run: bash tools/ci-memory.sh rustup toolchain install stable --profile minimal
       - name: Build the docs, failing on any warning
         env:
           RUSTDOCFLAGS: -D warnings
@@ -141,7 +144,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Install Rust
-        run: rustup toolchain install stable --profile minimal
+        run: bash tools/ci-memory.sh rustup toolchain install stable --profile minimal
       - name: Find the baseline
         id: base
         run: |
@@ -169,7 +172,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install nightly with rust-src
-        run: rustup toolchain install nightly --profile minimal --component rust-src
+        run: bash tools/ci-memory.sh rustup toolchain install nightly --profile minimal --component rust-src
       # AddressSanitizer runs with its leak check on for every test.
       - name: Tests under the sanitizer
         run: >

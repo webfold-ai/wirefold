@@ -97,3 +97,30 @@ pub fn command<'a>(
     };
     Ok((next, span))
 }
+
+/// Parse the entire command stream, including exact end and count checks.
+/// The caller parses the size header and supplies its own output budget.
+pub fn program<'a>(
+    base: &'a [u8],
+    mut data: &'a [u8],
+    size: usize,
+    max_commands: usize,
+    mut visit: impl FnMut(&'a [u8]) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let mut at = 0;
+    for _ in 0..max_commands {
+        if data.is_empty() {
+            break;
+        }
+        let (next, span) = command(&mut data, at, size, base.len())?;
+        match span {
+            Span::Copy(start, end) => visit(&base[start..end])?,
+            Span::Literal(bytes) => visit(bytes)?,
+        }
+        at = next;
+    }
+    if !data.is_empty() || at != size {
+        return Err("incomplete or excessive program");
+    }
+    Ok(())
+}

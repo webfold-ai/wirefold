@@ -269,24 +269,10 @@ fn walk(
         .ok_or_else(|| anyhow::anyhow!("unknown format"))?;
     let size = get(&mut data)?;
     ensure!(size <= budget, "target bound");
-    let mut at = 0;
-    for _ in 0..MAX_COMMANDS {
-        if data.is_empty() {
-            break;
-        }
-        use super::edges::{command, Span};
-        let (next, span) = command(&mut data, at, size, base.len()).map_err(anyhow::Error::msg)?;
-        match span {
-            Span::Copy(start, end) => emit(&base[start..end])?,
-            Span::Literal(bytes) => emit(bytes)?,
-        }
-        at = next;
-    }
-    ensure!(
-        data.is_empty() && at == size,
-        "incomplete or excessive program"
-    );
-    Ok(())
+    super::edges::program(base, data, size, MAX_COMMANDS, |span| {
+        emit(span).map_err(|_| "verification")
+    })
+    .map_err(anyhow::Error::msg)
 }
 
 /// Encode, then verify independently against target bytes before publication.
@@ -403,6 +389,24 @@ fn reconstruct<'a>(base: &'a [u8], bytes: &'a [u8], limit: usize) -> Result<Cow<
     } else {
         bytes
     };
+    // Validate before allocating the output. Keep borrowed extents so that
+    // a dense program never has to be parsed twice. The table is bounded
+    // by MAX_COMMANDS, independently of the declared target size.
+    if let Some(mut data) = program.strip_prefix(CODE) {
+        let size = get(&mut data)?;
+        ensure!(size <= limit, "target bound");
+        let mut spans = Vec::new();
+        super::edges::program(base, data, size, MAX_COMMANDS, |span| {
+            spans.push(span);
+            Ok(())
+        })
+        .map_err(anyhow::Error::msg)?;
+        let mut out = Vec::with_capacity(size);
+        for span in spans {
+            out.extend_from_slice(span);
+        }
+        return Ok(Cow::Owned(out));
+    }
     let mut size = 0;
     walk(base, program, limit, |span| {
         size += span.len();

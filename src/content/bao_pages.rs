@@ -43,10 +43,15 @@ impl<'a> Publisher<'a> {
     pub fn encode_span(&self, start: u64, len: u64) -> Result<Vec<u8>> {
         span_bounds(self.data.len() as u64, start, len)?;
         let reader = bao::encode::SliceExtractor::new_outboard(
-            Cursor::new(self.data), Cursor::new(&self.outboard), start, len,
+            Cursor::new(self.data),
+            Cursor::new(&self.outboard),
+            start,
+            len,
         );
         let mut proof = Vec::new();
-        reader.take(MAX_SPAN_PROOF as u64 + 1).read_to_end(&mut proof)?;
+        reader
+            .take(MAX_SPAN_PROOF as u64 + 1)
+            .read_to_end(&mut proof)?;
         ensure!(proof.len() <= MAX_SPAN_PROOF, "proof bound");
         Ok(proof)
     }
@@ -70,8 +75,10 @@ impl<'a> Publisher<'a> {
     }
 }
 fn span_bounds(total: u64, start: u64, len: u64) -> Result<()> {
-    ensure!(len > 0 && len <= MAX_SPAN && start.checked_add(len).is_some_and(|end| end <= total),
-        "range bounds");
+    ensure!(
+        len > 0 && len <= MAX_SPAN && start.checked_add(len).is_some_and(|end| end <= total),
+        "range bounds"
+    );
     Ok(())
 }
 
@@ -79,16 +86,25 @@ fn span_bounds(total: u64, start: u64, len: u64) -> Result<()> {
 /// length. Reject trailing or truncated proof data; return no partial bytes.
 pub fn verify_span(cid: Cid, total: u64, start: u64, len: u64, proof: &[u8]) -> Result<Vec<u8>> {
     span_bounds(total, start, len)?;
-    ensure!(cid.codec() == Codec::Raw && cid.multihash_type() == Multihash::Blake3
-        && cid.as_bytes().len() == 36, "raw BDASL CID required");
+    ensure!(
+        cid.codec() == Codec::Raw
+            && cid.multihash_type() == Multihash::Blake3
+            && cid.as_bytes().len() == 36,
+        "raw BDASL CID required"
+    );
     ensure!((8..=MAX_SPAN_PROOF).contains(&proof.len()), "proof bound");
-    ensure!(u64::from_le_bytes(proof[..8].try_into()?) == total, "length mismatch");
+    ensure!(
+        u64::from_le_bytes(proof[..8].try_into()?) == total,
+        "length mismatch"
+    );
     let root = blake3::Hash::from_bytes(cid.hash().try_into()?);
     let mut decoder = bao::decode::SliceDecoder::new(Cursor::new(proof), &root, start, len);
     let mut bytes = Vec::with_capacity(len as usize);
     decoder.read_to_end(&mut bytes)?;
-    ensure!(bytes.len() as u64 == len && decoder.into_inner().position() == proof.len() as u64,
-        "truncated or trailing proof");
+    ensure!(
+        bytes.len() as u64 == len && decoder.into_inner().position() == proof.len() as u64,
+        "truncated or trailing proof"
+    );
     Ok(bytes)
 }
 

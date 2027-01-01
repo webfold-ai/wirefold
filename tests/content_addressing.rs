@@ -218,7 +218,9 @@ fn pinned_dataset_snapshot_projects_to_masl_without_rehashing_links() {
     let manifest = br#"{"version":1,"files":[{"path":"data/train.jsonl","sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","size":3}]}"#;
     let expected = cas::dasl(manifest);
     let (root, metadata) = snapshot::project_json(expected, manifest).unwrap();
-    let cid = masl::resolve(root, &metadata, "/data/train.jsonl").unwrap().unwrap();
+    let cid = masl::resolve(root, &metadata, "/data/train.jsonl")
+        .unwrap()
+        .unwrap();
     assert_eq!(cid, cas::dasl(body));
     assert!(cas::verify(cid, body).is_ok());
     assert!(cas::verify(cid, b"xyz").is_err());
@@ -236,14 +238,24 @@ fn bao_exact_unaligned_spans_fail_closed() {
     let publisher = Publisher::new(&data);
     for (start, len) in [(1, 8), (65_535, 19), (150_993, 90_002), (500_009, 8)] {
         let proof = publisher.encode_span(start, len).unwrap();
-        assert_eq!(verify_span(publisher.cid(), data.len() as u64, start, len, &proof).unwrap(),
-            data[start as usize..(start + len) as usize]);
+        assert_eq!(
+            verify_span(publisher.cid(), data.len() as u64, start, len, &proof).unwrap(),
+            data[start as usize..(start + len) as usize]
+        );
         let mut corrupt = proof.clone();
         let n = corrupt.len() - 1;
         corrupt[n] ^= 1;
         assert!(verify_span(publisher.cid(), data.len() as u64, start, len, &corrupt).is_err());
-        assert!(verify_span(publisher.cid(), data.len() as u64, start, len, &proof[..proof.len()-1]).is_err());
-        let mut trailing = proof.clone(); trailing.push(0);
+        assert!(verify_span(
+            publisher.cid(),
+            data.len() as u64,
+            start,
+            len,
+            &proof[..proof.len() - 1]
+        )
+        .is_err());
+        let mut trailing = proof.clone();
+        trailing.push(0);
         assert!(verify_span(publisher.cid(), data.len() as u64, start, len, &trailing).is_err());
         assert!(verify_span(publisher.cid(), data.len() as u64 + 1, start, len, &proof).is_err());
     }

@@ -7,11 +7,11 @@ use sha2::Digest;
 use std::io::Read;
 /// CAR distribution target (decimal 4 MB).
 pub const MAX_BLOCK: usize = 4_000_000;
-/// CAR archive representation and integrity checks.
-pub mod car;
 /// Bao authenticated range proofs for BDASL raw objects.
 #[cfg(feature = "bao-ranges")]
 pub mod bao_pages;
+/// CAR archive representation and integrity checks.
+pub mod car;
 /// Dynamic discovery response and lookup URL handling.
 pub mod fisl;
 /// Metadata document processing.

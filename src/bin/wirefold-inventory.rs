@@ -26,7 +26,9 @@ fn parse(s: &str) -> Result<Id> {
     Ok(id)
 }
 fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>> {
-    let mut f = fs::File::open(path)?;
+    read_file(fs::File::open(path)?, max)
+}
+fn read_file(mut f: fs::File, max: u64) -> Result<Vec<u8>> {
     let meta = f.metadata()?;
     if !meta.is_file() || meta.len() > max {
         return Err("not a regular file within bound".into());
@@ -269,13 +271,22 @@ fn delta_apply(
     use wirefold::transfer::{compact, MAX_BYTES};
     let path = dir.join("manifest");
     let mut prefix = [0; 5];
-    fs::File::open(&path)?.read_exact(&mut prefix)?;
+    use std::io::Seek;
+    let mut file = fs::File::open(&path)?;
+    if !file.metadata()?.is_file() {
+        return Err("not a regular manifest".into());
+    }
+    file.read_exact(&mut prefix)?;
+    file.rewind()?;
     let max = if &prefix == compact::RAW {
         MAX_BYTES + compact::RAW.len()
     } else {
         2 * 1024 * 1024
     };
-    let manifest = read_bounded(&path, max as u64)?;
+    let manifest = read_file(file, max as u64)?;
+    if !manifest.starts_with(&prefix) {
+        return Err("manifest changed".into());
+    }
     if manifest.starts_with(b"WFD2") || manifest.starts_with(b"WFD3") {
         let bytes = compact::decode(
             &old,

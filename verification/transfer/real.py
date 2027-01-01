@@ -33,6 +33,7 @@ if __name__ == "__main__":
 
     df,wf,cdc,xd = [str(Path(x).resolve()) for x in sys.argv[2:6]]
     rounds = int(sys.argv[6]) if len(sys.argv)>6 else 9
+    if not __debug__ or rounds < 1: raise RuntimeError('assertions and trials required')
     os.environ.pop("XDELTA",None)
     os.environ.pop("WIREFOLD_DELTA_FORMAT",None)
     sha=lambda b:hashlib.sha256(b).hexdigest()
@@ -45,12 +46,17 @@ if __name__ == "__main__":
     # Generate each patch once. Decode the same bytes in randomized order.
     pairs=[(p,f,a,b) for p,f,vs in sources for a,b in zip(vs,vs[1:])]
     random.Random(45).shuffle(pairs)
+    known={}
+    for line in Path(__file__).resolve().with_name("revision-pins.txt").read_text().splitlines():
+        pkg,a,b,bp,tp,_=line.split()
+        known[pkg,a,b]=(bp,tp)
     writer=None
     for k,(pkg,path,old,new) in enumerate(pairs):
         base=fetch((pkg,path,old))
         target=fetch((pkg,path,new))
         a,b=base.read_bytes(),target.read_bytes()
         bp,tp=sha(a),sha(b)
+        assert known[pkg,old,new]==(bp,tp)
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
             # Fixed local names also keep the VCDIFF app header constant.
