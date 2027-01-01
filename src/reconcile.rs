@@ -86,14 +86,14 @@ impl Page {
 /// A lazy, verified index. Warm rank and fingerprint operations never re-read
 /// source objects; only boundary buckets are needed for a cold range.
 pub struct Index {
-    meta: [Meta; BUCKETS],
+    meta: Box<[Meta]>,
     pages: BTreeMap<usize, Page>,
 }
 
 impl Default for Index {
     fn default() -> Self {
         Self {
-            meta: [Meta::default(); BUCKETS],
+            meta: vec![Meta::default(); BUCKETS].into_boxed_slice(),
             pages: BTreeMap::new(),
         }
     }

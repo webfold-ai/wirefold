@@ -9,7 +9,33 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  transfer-proof:
+    name: Transfer extraction and full Lean audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Reproduce the pinned extraction and check Aeneas with Mathlib
+        run: bash verification/transfer/ci-lean.sh
+
+  transfer-release:
+    name: Locked transfer release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test library, build inventory and check with the default codec
+        run: bash verification/transfer/locked.sh
+
   rust:
     name: Rust checks
     runs-on: ubuntu-latest
