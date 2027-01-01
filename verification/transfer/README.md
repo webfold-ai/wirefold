@@ -101,9 +101,11 @@ python3 paired.py - "$WF" ./upstream /path/to/xdelta3 > direct.csv
 python3 analyse.py rerun.csv direct.csv
 cargo test --manifest-path kernel/Cargo.toml --locked
 python3 extent_smt.py
+python3 compact_smt.py
 bash word.sh
 bash extract.sh --extract-only
 bash extract.sh --word
+bash extract.sh --scalars
 bash extract.sh
 everystate Delta.tla
 everystate Publication.tla
@@ -125,6 +127,9 @@ the translated body to Word.run. Its outer Option represents arithmetic
 failure. The proof rules that out for every word size. The translation
 and mapping of Aeneas primitives to Fin remain trusted. The full command
 also requires the proofs/lean environment with Aeneas and Mathlib.
+
+See [the generated guard and replay proofs](PROOF.md) for the stronger
+--scalars route, its dependency boundary and its negative control.
 
 See the [WFD2 run record](RUN-v2.md) and [raw pairs](paired-v2.csv).
 [The earlier v1 run](RUN.md) used the paired.py at revision 353009ee.
