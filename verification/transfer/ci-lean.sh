@@ -36,6 +36,10 @@ mapfile -t modules < <(grep -rhE '^import Mathlib' "$backend"/{Aeneas,AeneasMeta
 (
     cd proofs/lean
     MATHLIB_NO_CACHE_ON_UPDATE=1 lake exe cache get "${modules[@]}"
+    # Aeneas also imports this module directly. It lies outside the
+    # transitive closure of the Mathlib imports above.
+    lake build Batteries.Data.BitVec.Lemmas
+    test -s .lake/packages/batteries/.lake/build/lib/lean/Batteries/Data/BitVec/Lemmas.olean
     [[ $(git -C .lake/packages/mathlib rev-parse HEAD) == "$(sed -n 's/^MATHLIB_REV=//p' ../PINS)" ]]
 )
 bash verification/transfer/full.sh
