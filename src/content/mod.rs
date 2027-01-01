@@ -182,3 +182,6 @@ fn scan(input: &mut &[u8], depth: usize) -> Result<()> {
     }
     Ok(())
 }
+
+/// Canonical derived state with source and transform identities.
+pub mod projection;
