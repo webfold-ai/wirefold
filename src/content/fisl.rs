@@ -118,3 +118,107 @@ pub fn candidates(records: &[Location], approved: &[Url]) -> Vec<Url> {
         .take(128)
         .collect()
 }
+
+/// Fetch a bounded DRISL block or raw object from exact, operator-approved
+/// endpoints. Discovery cannot change the CID or confer access. The transport
+/// receives a byte ceiling and must pin DNS, omit redirects and isolate auth.
+/// Only unavailability (None) allows trying a different location.
+pub fn retrieve(
+    cid: Cid,
+    body: &[u8],
+    format: Format,
+    approved: &[Url],
+    clock: impl Fn() -> OffsetDateTime,
+    mut fetch: impl FnMut(&Url, usize) -> Result<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    try_live(body, format, approved, clock, |url| {
+        let Some(bytes) = fetch(url, super::MAX_BLOCK)? else {
+            return Ok(None);
+        };
+        ensure!(bytes.len() <= super::MAX_BLOCK, "object limit");
+        super::verify(cid, &bytes)?;
+        Ok(Some(bytes))
+    })
+}
+
+fn try_live(
+    body: &[u8],
+    format: Format,
+    approved: &[Url],
+    clock: impl Fn() -> OffsetDateTime,
+    mut attempt: impl FnMut(&Url) -> Result<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    ensure!(
+        !approved.is_empty() && approved.len() <= 128,
+        "endpoint budget"
+    );
+    let mut seen = std::collections::HashSet::new();
+    let mut attempts = 0;
+    for location in decode(body, format, clock())? {
+        let ceiling = date(&location.expires)?;
+        for addr in location.addrs {
+            let url = Url::parse(&addr.url)?;
+            if !rasl::https(&url) || !approved.contains(&url) {
+                continue;
+            }
+            let now = clock();
+            if ceiling.is_some_and(|x| x <= now)
+                || date(&addr.expires)?.is_some_and(|x| x <= now)
+                || !seen.insert(url.clone())
+            {
+                continue;
+            }
+            attempts += 1;
+            ensure!(attempts <= 8, "replica retry limit");
+            if let Some(bytes) = attempt(&url)? {
+                return Ok(bytes);
+            }
+        }
+    }
+    anyhow::bail!("no live authorized replica")
+}
+
+/// A span pin supplied by a trusted manifest, independent of location hints.
+#[cfg(feature = "bao-ranges")]
+#[derive(Clone, Copy)]
+pub struct Span {
+    /// Whole raw BDASL root.
+    pub cid: Cid,
+    /// Authenticated object length.
+    pub total: u64,
+    /// First byte.
+    pub start: u64,
+    /// Number of requested bytes.
+    pub len: u64,
+}
+/// Retrieve one unaligned authenticated span. Never release an unverified prefix.
+#[cfg(feature = "bao-ranges")]
+pub fn retrieve_span(
+    span: Span,
+    body: &[u8],
+    format: Format,
+    approved: &[Url],
+    clock: impl Fn() -> OffsetDateTime,
+    mut fetch: impl FnMut(&Url, Span, usize) -> Result<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    use super::{bao_pages, Codec, Multihash};
+    ensure!(
+        span.cid.codec() == Codec::Raw
+            && span.cid.multihash_type() == Multihash::Blake3
+            && (1..=bao_pages::MAX_SPAN).contains(&span.len)
+            && span
+                .start
+                .checked_add(span.len)
+                .is_some_and(|end| end <= span.total),
+        "invalid span"
+    );
+    try_live(body, format, approved, clock, |url| {
+        let Some(proof) = fetch(url, span, bao_pages::MAX_SPAN_PROOF)? else {
+            return Ok(None);
+        };
+        ensure!(proof.len() <= bao_pages::MAX_SPAN_PROOF, "proof limit");
+        Ok(Some(bao_pages::verify_span(
+            span.cid, span.total, span.start, span.len, &proof,
+        )?))
+    })
+}
