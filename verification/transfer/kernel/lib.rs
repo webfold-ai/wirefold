@@ -24,6 +24,9 @@ mod tests {
         let b = tc.draw(gs::integers::<usize>());
         let limit = tc.draw(gs::integers::<usize>());
         let acc = checked_extent(0, a, limit).and_then(|n| checked_extent(n, b, limit));
-        assert_eq!(acc, a.checked_add(b).filter(|&n| a > 0 && b > 0 && n <= limit));
+        assert_eq!(
+            acc,
+            a.checked_add(b).filter(|&n| a > 0 && b > 0 && n <= limit)
+        );
     }
 }

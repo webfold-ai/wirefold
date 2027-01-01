@@ -109,16 +109,21 @@ or production speed claim follows.
   Option constructors are in scope. No Miri test pass is claimed.
 * Native Lean 4.31.0 checked all three separate Extent.lean theorems.
   Each axiom audit listed propext, Classical.choice and Quot.sound.
-  Generated Lean checking requires the pinned Mathlib dependency. No
-  theorem here proves equivalence to the extracted function or covers
+  The generated file initially lacked Mathlib. After installing the pinned
+  Mathlib and Batteries cache, the single-thread Lean check of
+  TransferKernel.lean was killed (exit 137) before producing an olean.
+  No generated-code check or refinement proof passed. The model excludes
   FastCDC, hashes, allocation, I/O or the end-to-end codec.
 
 SHA-256 for the extraction-only run follows. LLBC can contain local paths.
+After extraction, rustfmt wrapped a single assertion under cfg(test) in
+kernel/lib.rs. The production guard and generated file are unchanged.
 
 | Stage | SHA-256 |
 |---|---|
 | Production extent.rs | 12108a94ac191704b06b4d20895854e049f0637585877460adf39201b06f22ec |
-| Extraction root | 8df4148c3455bf6526f59d1b201cd201df07d45f07832beeec07f87c9aead9d5 |
+| Extraction root at run time | 8df4148c3455bf6526f59d1b201cd201df07d45f07832beeec07f87c9aead9d5 |
+| Formatted root | bfffe13abed9e724a49bf611482cb8f5703bf6f54abc0a10dfcc565370f47b3a |
 | Charon LLBC | 9e94a3af7421c5f5b30eab0758b7a3af673f82cf359baf29748db97d0990da0d |
 | Aeneas TransferKernel.lean | 95c37be779489f1d0bad4e574fd0c29ada7b1d4d643eb2685ce9bbe020f33d2a |
 | Lean model | 8b5d2d144fa553510c90388e31394d4ba2b255ca6d31fb4555d6aa69bc865d20 |
