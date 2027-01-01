@@ -598,6 +598,20 @@ mod tests {
     }
 
     #[test]
+    fn every_small_hash_length_matches_sha2() {
+        let mut bytes = Vec::new();
+        for i in 0..=4097u32 {
+            let expected: Digest = Sha256::digest(&bytes).into();
+            assert_eq!(hash(&bytes), expected);
+            assert!(authentic(&bytes, expected));
+            let mut wrong = expected;
+            wrong[(i % 32) as usize] ^= 1;
+            assert!(!authentic(&bytes, wrong));
+            bytes.push(i.wrapping_mul(181).to_le_bytes()[0]);
+        }
+    }
+
+    #[test]
     fn hash_dispatch_and_padding_boundaries() {
         for len in [
             0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 4095, 4096, 4097, 65536, 1048576,

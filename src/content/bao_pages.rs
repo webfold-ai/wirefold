@@ -109,7 +109,10 @@ pub fn verify_span(cid: Cid, total: u64, start: u64, len: u64, proof: &[u8]) -> 
 }
 
 fn page_len(total: u64, offset: u64) -> Result<u64> {
-    ensure!(offset % PAGE == 0 && offset < total, "invalid page offset");
+    ensure!(
+        offset.is_multiple_of(PAGE) && offset < total,
+        "invalid page offset"
+    );
     Ok((total - offset).min(PAGE))
 }
 /// Verify a page against the independently trusted CID and expected total

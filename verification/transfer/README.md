@@ -29,9 +29,18 @@ or reserve RAM. Run phases sequentially. The full Lean check also uses
 Use an existing group with these limits or tighter ones, a delegated
 systemd user scope or a GitHub-hosted Ubuntu runner. Missing controllers,
 failed placement and unverified limits stop execution. For manual commands
-use `bash tools/ci-memory.sh COMMAND ...` from the repo root. Running
-Cargo, Lake or Lean directly bypasses this guard. Peak and event counters
+use `bash tools/ci-memory.sh COMMAND ...` from the repo root. Cargo in
+this checkout requires a verified scope for rustc and Linux test binaries.
+The whole Cargo process must share one budget, including build scripts.
+A bare Lake, Lean or custom compiler invocation outside these launchers is
+outside repository control. Run those through the same wrapper. Peak and event counters
 on reused groups cover the whole group and may include earlier work.
+
+The hosted release job also runs `bash verification/transfer/ci-paired.sh`
+on PR 45 after the locked build. It fetches exact Difffold and Xdelta
+commits, checks every corpus input against revision-pins.txt and compares
+15 orders per revision on tmpfs. Every transfer carries the complete
+manifest and 195 pin bytes. The workflow log contains the raw CSV.
 
 ## Compatibility
 

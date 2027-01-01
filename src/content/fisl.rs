@@ -60,9 +60,8 @@ pub fn lookup(index: &Url, cid: Cid, format: Format) -> Result<Url> {
     Ok(u)
 }
 const MAX_RESPONSE: usize = 1_048_576;
-fn date(value: &Option<String>) -> Result<Option<OffsetDateTime>> {
+fn date(value: Option<&str>) -> Result<Option<OffsetDateTime>> {
     value
-        .as_deref()
         .map(|x| OffsetDateTime::parse(x, &Rfc3339))
         .transpose()
         .map_err(Into::into)
@@ -82,7 +81,7 @@ pub fn decode(body: &[u8], format: Format, now: OffsetDateTime) -> Result<Vec<Lo
     ensure!(locations.len() <= 4096, "too many locations");
     let mut live = Vec::new();
     for mut l in locations {
-        if date(&l.expires)?.is_some_and(|t| t <= now) {
+        if date(l.expires.as_deref())?.is_some_and(|t| t <= now) {
             continue;
         }
         ensure!(!l.addrs.is_empty() && l.addrs.len() <= 64, "address count");
@@ -96,7 +95,7 @@ pub fn decode(body: &[u8], format: Format, now: OffsetDateTime) -> Result<Vec<Lo
         for a in l.addrs {
             ensure!(a.url.len() <= 8192, "URL bound");
             Url::parse(&a.url)?;
-            if !date(&a.expires)?.is_some_and(|t| t <= now) {
+            if date(a.expires.as_deref())?.is_none_or(|t| t > now) {
                 addrs.push(a);
             }
         }
@@ -165,7 +164,7 @@ fn try_records(
     let mut seen = std::collections::HashSet::new();
     let mut attempts = 0;
     for location in live {
-        let ceiling = date(&location.expires)?;
+        let ceiling = date(location.expires.as_deref())?;
         for addr in &location.addrs {
             let url = Url::parse(&addr.url)?;
             if !rasl::https(&url) || !approved.contains(&url) {
@@ -173,7 +172,7 @@ fn try_records(
             }
             let now = clock();
             if ceiling.is_some_and(|x| x <= now)
-                || date(&addr.expires)?.is_some_and(|x| x <= now)
+                || date(addr.expires.as_deref())?.is_some_and(|x| x <= now)
                 || !seen.insert(url.clone())
             {
                 continue;

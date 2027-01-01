@@ -62,3 +62,53 @@ fn publication_order() {
     };
     assert!(result == expected);
 }
+
+// Abstract the exclusive-link syscall as an atomic create-if-absent operation.
+// The rival can win before our link or try immediately after it. The bytes
+// represent an arbitrary observation of each file at the same offset.
+#[kani::proof]
+fn no_clobber() {
+    use std::cell::Cell;
+    let [write, sync, link, cleanup, directory, before, after]: [bool; 7] = kani::any();
+    let (ours, rival): (u8, u8) = kani::any();
+    let name = Cell::new(before.then_some(rival));
+    let staged = Cell::new(None);
+    let flushed = Cell::new(false);
+    let result = publish(
+        (),
+        |_| {
+            if write {
+                staged.set(Some(ours));
+            }
+            write.then_some(()).ok_or(())
+        },
+        |_| {
+            flushed.set(sync);
+            sync.then_some(()).ok_or(())
+        },
+        || {
+            if !link || name.get().is_some() {
+                return Err(());
+            }
+            assert!(flushed.get());
+            name.set(staged.get());
+            Ok(())
+        },
+        || {
+            if after && name.get().is_none() {
+                name.set(Some(rival));
+            }
+            if cleanup {
+                staged.set(None);
+            }
+            cleanup.then_some(()).ok_or(())
+        },
+        || directory.then_some(()).ok_or(()),
+    );
+    let installed = write && sync && link && !before;
+    let expected = if installed { Some(ours) } else { (before || after).then_some(rival) };
+    assert!(name.get() == expected);
+    assert!(result.is_ok() == (installed && cleanup && directory));
+    assert!(matches!(result, Err(PublicationError::Unpublished(()))) == !installed);
+    assert!(staged.get().is_some() == (write && !cleanup));
+}

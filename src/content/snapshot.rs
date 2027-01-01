@@ -30,7 +30,7 @@ pub fn raw_sha256_digest(hex: &str) -> Result<Cid> {
     );
     let mut binary = [0u8; 36];
     binary[..4].copy_from_slice(&[1, Codec::Raw as u8, 0x12, 32]);
-    for (i, bytes) in hex.as_bytes().chunks_exact(2).enumerate() {
+    for (i, bytes) in hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
         binary[i + 4] = u8::from_str_radix(std::str::from_utf8(bytes)?, 16)?;
     }
     parse_binary(&binary)
@@ -68,9 +68,11 @@ pub fn project_json(expected: Cid, bytes: &[u8]) -> Result<(Cid, Vec<u8>)> {
             "file profile"
         );
         let cid = raw_sha256_digest(&file.sha256)?;
-        let media = if file.path.ends_with(".parquet") {
+        // Preserve the snapshot profile's exact lowercase suffixes.
+        let suffix = file.path.rsplit_once('.').map(|(_, ext)| ext);
+        let media = if suffix == Some("parquet") {
             "application/vnd.apache.parquet"
-        } else if file.path.ends_with(".jsonl") {
+        } else if suffix == Some("jsonl") {
             "application/x-ndjson"
         } else {
             "application/octet-stream"

@@ -53,10 +53,10 @@ pub fn publish<F, E>(
     remove_stage: impl FnOnce() -> Result<(), E>,
     sync_dir: impl FnOnce() -> Result<(), E>,
 ) -> Result<(), PublicationError<E>> {
-    use PublicationError::*;
-    let staged = write(&mut file).and_then(|_| sync(&mut file));
+    use PublicationError::{Cleanup, Durability, Unpublished};
+    let staged = write(&mut file).and_then(|()| sync(&mut file));
     drop(file);
-    let published = staged.and_then(|_| link());
+    let published = staged.and_then(|()| link());
     let cleanup = remove_stage();
     published.map_err(Unpublished)?;
     sync_dir().map_err(Durability)?;
