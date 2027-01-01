@@ -47,3 +47,15 @@ with tempfile.TemporaryDirectory() as work:
             assert path.read_bytes() == target
             path.unlink()
         print("fault verified", call, occurrence, "visible", linked)
+
+    # The pipelined path must discard even a fully written candidate if
+    # the target digest fails, with no surviving staging or destination name.
+    large = bytes(range(256)) * 4096
+    (root / "base").write_bytes(large)
+    packet = b"WFD2\x00" + large[::-1]
+    (root / "manifest").write_bytes(packet)
+    bad = [wf, "delta-apply", "base", ".", sha(packet), sha(large), sha(large), "wrong"]
+    result = subprocess.run(bad, cwd=root, capture_output=True, timeout=30)
+    assert result.returncode == 1 and b"target identity" in result.stderr, result.stderr
+    assert not (root / "wrong").exists() and not list(root.glob(".wirefold-delta-*"))
+    print("failed pipelined target check left no links")

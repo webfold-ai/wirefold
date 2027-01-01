@@ -96,7 +96,12 @@ entire program before allocating output, including exact final length,
 source and destination extents, count and budget. The decoder checks the manifest before reconstruction.
 For bases of at least 512 KiB it may overlap base hashing with private,
 bounded reconstruction and target hashing. It joins the worker and requires
-all three identities before returning any output. Thread creation failure
+all three identities before returning any output. For large local
+applies the adapter may write the candidate to a private mode-0600
+stage while computing the target digest. The base and manifest must
+already be verified. Only the success path can sync and install the file.
+A crash during verification can leave an unverified private stage.
+Never recover a target by trusting a stage name. Thread creation failure
 falls back to sequential verification.
 
 The encoder trims equal ends and detects exactly recurring edits. In

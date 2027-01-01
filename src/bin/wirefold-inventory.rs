@@ -288,15 +288,10 @@ fn delta_apply(
         return Err("manifest changed".into());
     }
     if manifest.starts_with(b"WFD2") || manifest.starts_with(b"WFD3") {
-        let bytes = compact::decode(
-            &old,
-            &manifest,
-            parse(pin)?,
-            parse(bp)?,
-            parse(tp)?,
-            MAX_BYTES,
-        )?;
-        return publish_new(output, &bytes);
+        let pins = [parse(pin)?, parse(bp)?, parse(tp)?];
+        return publish_with_staging(output, |file| {
+            compact::decode_to_stage(&old, &manifest, pins, file).map_err(io::Error::other)
+        });
     }
     if manifest.len() > 2 * 1024 * 1024 {
         return Err("legacy manifest bound".into());
@@ -332,6 +327,17 @@ fn publish_new(output: &Path, bytes: &[u8]) -> Result<()> {
 
 #[cfg(feature = "fastcdc-transfer")]
 fn publish_parts(output: &Path, prefix: &[u8], bytes: &[u8]) -> Result<()> {
+    publish_with_staging(output, |file| {
+        file.write_all(prefix)?;
+        file.write_all(bytes)
+    })
+}
+
+#[cfg(feature = "fastcdc-transfer")]
+fn publish_with_staging(
+    output: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> Result<()> {
     let parent = parent_of(output);
     let directory = fs::File::open(parent)?;
     let mut temporary = None;
@@ -360,10 +366,7 @@ fn publish_parts(output: &Path, prefix: &[u8], bytes: &[u8]) -> Result<()> {
     let (path, file) = temporary.ok_or("temporary file collision")?;
     match publish(
         file,
-        |f| {
-            f.write_all(prefix)?;
-            f.write_all(bytes)
-        },
+        write,
         |f| f.sync_all(),
         || fs::hard_link(&path, output),
         || fs::remove_file(&path),

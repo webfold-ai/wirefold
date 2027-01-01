@@ -430,40 +430,90 @@ pub fn decode<'a>(
     tp: Digest,
     budget: usize,
 ) -> Result<Cow<'a, [u8]>> {
+    decode_inner(base, bytes, pin, bp, tp, budget, None)
+}
+
+/// Reconstruct into a fresh private staging file owned by the caller.
+/// A failed call may have written unverified bytes. Discard the stage on
+/// any error. Only a successful return permits file sync and installation.
+pub fn decode_to_stage(
+    base: &[u8],
+    bytes: &[u8],
+    pins: [Digest; 3],
+    stage: &mut std::fs::File,
+) -> Result<()> {
+    let [pin, bp, tp] = pins;
+    decode_inner(base, bytes, pin, bp, tp, MAX_BYTES, Some(stage))?;
+    Ok(())
+}
+
+fn decode_inner<'a>(
+    base: &'a [u8],
+    bytes: &'a [u8],
+    pin: Digest,
+    bp: Digest,
+    tp: Digest,
+    budget: usize,
+    mut stage: Option<&mut std::fs::File>,
+) -> Result<Cow<'a, [u8]>> {
+    use std::io::Write;
     let limit = budget.min(MAX_BYTES);
     ensure!(
         base.len() <= MAX_BYTES && bytes.len() <= MAX_BYTES + RAW.len(),
         "input bound"
     );
     ensure!(authentic(bytes, pin), "manifest or base identity");
-    if bytes == SAME {
+    let output = if bytes == SAME {
         ensure!(authentic(base, bp), "manifest or base identity");
         ensure!(
             bp == tp && base.len() <= limit,
             "identical target pin or budget"
         );
-        return Ok(Cow::Borrowed(base));
-    }
-    // For large objects overlap the base digest with private reconstruction.
-    // Every command reads a bounded immutable slice. No result can escape
-    // before both content pins and the manifest pin have been checked.
-    let output = if base.len() >= 512 * 1024 {
+        Cow::Borrowed(base)
+    } else if base.len() >= 512 * 1024 {
         std::thread::scope(|scope| -> Result<_> {
-            if let Ok(worker) =
-                std::thread::Builder::new().spawn_scoped(scope, || authentic(base, bp))
-            {
-                let decoded = reconstruct(base, bytes, limit).and_then(|data| {
-                    ensure!(authentic(&data, tp), "target identity");
-                    Ok(data)
-                });
+            let builder = std::thread::Builder::new();
+            let Ok(worker) = builder.spawn_scoped(scope, || authentic(base, bp)) else {
+                return checked(base, bytes, bp, tp, limit);
+            };
+            let result = reconstruct(base, bytes, limit);
+            let data = match result {
+                Ok(data) => data,
+                Err(error) => {
+                    ensure!(worker.join().unwrap_or(false), "manifest or base identity");
+                    return Err(error);
+                }
+            };
+            // Only a private stage can be written in parallel. Join the
+            // base verifier before writing and both workers before commit.
+            if data.len() >= 512 * 1024 && stage.is_some() {
+                std::thread::scope(|inner| -> Result<()> {
+                    let builder = std::thread::Builder::new();
+                    let target = builder.spawn_scoped(inner, || authentic(&data, tp));
+                    ensure!(worker.join().unwrap_or(false), "manifest or base identity");
+                    if let Ok(target) = target {
+                        if let Some(file) = stage.take() {
+                            file.write_all(&data)?;
+                        }
+                        ensure!(target.join().unwrap_or(false), "target identity");
+                    } else {
+                        ensure!(authentic(&data, tp), "target identity");
+                    }
+                    Ok(())
+                })?;
+            } else {
+                let verified = authentic(&data, tp);
                 ensure!(worker.join().unwrap_or(false), "manifest or base identity");
-                return decoded;
+                ensure!(verified, "target identity");
             }
-            checked(base, bytes, bp, tp, limit)
+            Ok(data)
         })?
     } else {
         checked(base, bytes, bp, tp, limit)?
     };
+    if let Some(file) = stage {
+        file.write_all(&output)?;
+    }
     Ok(output)
 }
 
@@ -505,7 +555,7 @@ mod tests {
         let mut b = a.clone();
         b.splice(70_023..70_030, b"unaligned insertion".iter().copied());
         b[98_000..98_013].fill(0);
-        b[834_100] ^= 77;
+        b[834_100] ^= 0x4d;
         let code = roundtrip(&a, &b);
         assert!(
             code.starts_with(CODE) && code.len() < 4096,
