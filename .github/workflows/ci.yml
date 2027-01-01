@@ -19,11 +19,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
+      - name: Read the Lean release checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api repos/leanprover/lean4/releases/tags/v4.31.0 > "$RUNNER_TEMP/lean-release.json"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Reproduce the pinned extraction and check Aeneas with Mathlib
-        run: bash verification/transfer/ci-lean.sh
+        run: bash verification/transfer/ci-lean.sh "$RUNNER_TEMP/lean-release.json"
 
   transfer-release:
     name: Locked transfer release

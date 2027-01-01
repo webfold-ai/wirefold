@@ -15,8 +15,11 @@ version=$(sed -n 's|^LEAN_TOOLCHAIN=leanprover/lean4:v||p' proofs/PINS)
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 grep -Fxq "leanprover/lean4:v$version" proofs/lean/lean-toolchain
 asset=lean-$version-linux.tar.zst
-curl -fsSL --retry 3 "https://api.github.com/repos/leanprover/lean4/releases/tags/v$version" > "$scratch/release.json"
-digest=$(jq -er --arg file "$asset" '.assets[] | select(.name == $file) | .digest' "$scratch/release.json")
+metadata=${1:-"$scratch/release.json"}
+if [[ $# == 0 ]]; then
+    curl -fsSL --retry 3 "https://api.github.com/repos/leanprover/lean4/releases/tags/v$version" > "$metadata"
+fi
+digest=$(jq -er --arg file "$asset" '.assets[] | select(.name == $file) | .digest' "$metadata")
 [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
 curl -fsSL --retry 3 "https://github.com/leanprover/lean4/releases/download/v$version/$asset" > "$scratch/$asset"
 echo "${digest#sha256:}  $scratch/$asset" | sha256sum -c -
