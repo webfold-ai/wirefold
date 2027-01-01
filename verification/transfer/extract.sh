@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Independent transfer extraction. Leave the existing number proof receipt untouched.
 set -euo pipefail
+source "$(dirname "$0")/../../tools/ci-memory.sh"
 cd "$(dirname "$0")"
 root=$(cd ../.. && pwd)
 home=${WIREFOLD_AENEAS_HOME:-"$root/.box/aeneas"}

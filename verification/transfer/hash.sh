@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check the exact SHA-256 source used by the compact small-object branch.
 set -euo pipefail
+source "$(dirname "$0")/../../tools/ci-memory.sh"
 cd "$(dirname "$0")"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT

@@ -2,6 +2,7 @@
 # Minimal production feature set. Optional cargo arguments (e.g. --offline
 # or --config /absolute/path/to/vendor.toml) precede the subcommand.
 set -euo pipefail
+source "$(dirname "$0")/../../tools/ci-memory.sh"
 cd "$(dirname "$0")/../.."
 export CARGO_INCREMENTAL=0 CARGO_PROFILE_RELEASE_DEBUG=0 CARGO_BUILD_JOBS=1
 run() {

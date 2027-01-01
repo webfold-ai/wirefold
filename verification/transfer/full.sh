@@ -2,6 +2,7 @@
 # Run after generation and byte comparison in extract.sh. CI can use a
 # preinstalled, revision-matched LEAN_PATH to avoid retaining Lake in memory.
 set -euo pipefail
+source "$(dirname "$0")/../../tools/ci-memory.sh"
 cd "$(dirname "$0")"
 here=$PWD
 out=$(mktemp -d)
@@ -36,7 +37,7 @@ done
 grep -Fxq 'import Aeneas' "$out/Full.lean"
 python3 - "$out/Full.lean" <<'PY' | tee "$out/log"
 import resource, subprocess, sys
-p = subprocess.run(["lean","-j1","-DElab.async=false",sys.argv[1]])
+p = subprocess.run(["lean","-j1","-M6144","-DElab.async=false",sys.argv[1]])
 print("Lean exit", p.returncode, "peak RSS (Linux KiB)", resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
 sys.exit(p.returncode if p.returncode >= 0 else 128-p.returncode)
 PY

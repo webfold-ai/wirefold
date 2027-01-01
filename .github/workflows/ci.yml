@@ -19,16 +19,18 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Test the memory guard
+        run: bash tools/test-ci-memory.sh
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        run: bash tools/ci-memory.sh cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --locked --all-features --all-targets -- -D warnings
+        run: bash tools/ci-memory.sh cargo clippy --locked --all-features --all-targets -- -D warnings
       - name: Test
-        run: cargo test --locked --all-features
+        run: bash tools/ci-memory.sh cargo test --locked --all-features
       - name: Run the documented examples
-        run: cargo run --locked --example usage --all-features
+        run: bash tools/ci-memory.sh cargo run --locked --example usage --all-features
       - name: Build with no default features
-        run: cargo check --locked --no-default-features
+        run: bash tools/ci-memory.sh cargo check --locked --no-default-features
 
   bindings:
     name: Bindings (wirefold_facet, cross-language)
@@ -44,11 +46,11 @@ jobs:
       - name: Install TypeScript
         run: npm install --global typescript
       - name: Clippy
-        run: cargo clippy --locked -p wirefold_facet --all-targets -- -D warnings
+        run: bash tools/ci-memory.sh cargo clippy --locked -p wirefold_facet --all-targets -- -D warnings
       - name: Test (Python, Go and TypeScript must be present)
-        run: cargo test --locked -p wirefold_facet
+        run: bash tools/ci-memory.sh cargo test --locked -p wirefold_facet
       - name: Test the serde bridge
-        run: cargo test --locked --features serde --test serde_bridge
+        run: bash tools/ci-memory.sh cargo test --locked --features serde --test serde_bridge
 
   language-bindings:
     name: Python and WebAssembly bindings
@@ -60,18 +62,18 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown
       - name: Clippy
-        run: cargo clippy --locked -p wirefold_bindings --features python --all-targets -- -D warnings
+        run: bash tools/ci-memory.sh cargo clippy --locked -p wirefold_bindings --features python --all-targets -- -D warnings
       - name: Rust tests
-        run: cargo test --locked -p wirefold_bindings
+        run: bash tools/ci-memory.sh cargo test --locked -p wirefold_bindings
       - name: Python extension and its tests
-        run: wirefold_bindings/scripts/test-python.sh
+        run: bash tools/ci-memory.sh wirefold_bindings/scripts/test-python.sh
       - name: Install the wasm-bindgen CLI at the locked version
         run: |
           v="$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')"
-          cargo install --locked wasm-bindgen-cli --version "$v"
+          bash tools/ci-memory.sh cargo install --locked wasm-bindgen-cli --version "$v"
       - name: WebAssembly module and its tests
         run: |
-          wirefold_bindings/scripts/build-wasm.sh
+          bash tools/ci-memory.sh wirefold_bindings/scripts/build-wasm.sh
           node wirefold_bindings/tests/wasm/test.mjs
 
   msrv:
@@ -84,7 +86,7 @@ jobs:
       - name: Install Rust 1.89
         run: rustup toolchain install 1.89.0 --profile minimal
       - name: Check
-        run: cargo +1.89.0 check --locked --all-features
+        run: bash tools/ci-memory.sh cargo +1.89.0 check --locked --all-features
 
   docs:
     name: Rustdoc (no warnings)
@@ -98,7 +100,7 @@ jobs:
       - name: Build the docs, failing on any warning
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --workspace --all-features --no-deps
+        run: bash tools/ci-memory.sh cargo doc --locked --workspace --all-features --no-deps
 
   semver:
     name: Semver check against the last release
@@ -118,12 +120,12 @@ jobs:
           if [ -z "${TAG}" ]; then echo "::notice::no release tag yet; nothing to compare against"; fi
       - name: Install cargo-semver-checks
         if: steps.base.outputs.tag != ''
-        run: cargo install cargo-semver-checks --locked
+        run: bash tools/ci-memory.sh cargo install cargo-semver-checks --locked
       - name: Check the public API against the baseline
         if: steps.base.outputs.tag != ''
         env:
           BASELINE: ${{ steps.base.outputs.tag }}
-        run: cargo semver-checks check-release --package wirefold --all-features --baseline-rev "${BASELINE}"
+        run: bash tools/ci-memory.sh cargo semver-checks check-release --package wirefold --all-features --baseline-rev "${BASELINE}"
 
   sanitizers:
     name: Sanitizers (${{ matrix.sanitizer }})
@@ -141,7 +143,7 @@ jobs:
       # AddressSanitizer runs with its leak check on for every test.
       - name: Tests under the sanitizer
         run: >
-          cargo +nightly test --locked --all-features --tests
+          bash tools/ci-memory.sh cargo +nightly test --locked --all-features --tests
           --target x86_64-unknown-linux-gnu -Zbuild-std
         env:
           RUSTFLAGS: -Zsanitizer=${{ matrix.sanitizer }}

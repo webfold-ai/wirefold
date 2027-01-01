@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Check only the bounded-word model. Full extraction stays a separate gate.
 set -euo pipefail
+source "$(dirname "$0")/../../tools/ci-memory.sh"
 cd "$(dirname "$0")"
 # Fail closed if the Rust or generated source changes between extractions.
 sha256sum -c - <<'PIN'

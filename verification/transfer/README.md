@@ -17,6 +17,22 @@ It builds the optimised binary and runs the library suite, then reruns the
 transfer tests alongside the default codec at reduced optimisation. The single-job,
 no-debug build changes compiler memory use without editing workspace profiles.
 
+## Memory guard
+
+The locked build and the extraction, Lean and Kani launchers source
+`tools/ci-memory.sh` before setup. Each invocation and its children share
+the Apeiron #157 budget. Linux cgroup v2 starts reclaim at 6 GiB, caps RAM
+at 8 GiB and permits at most 12 GiB of swap. This does not provision swap
+or reserve RAM. Run phases sequentially. The full Lean check also uses
+`-M6144` for Lean's own allocations.
+
+Use an existing group with these limits or tighter ones, a delegated
+systemd user scope or a GitHub-hosted Ubuntu runner. Missing controllers,
+failed placement and unverified limits stop execution. For manual commands
+use `bash tools/ci-memory.sh COMMAND ...` from the repo root. Running
+Cargo, Lake or Lean directly bypasses this guard. Peak and event counters
+on reused groups cover the whole group and may include earlier work.
+
 ## Compatibility
 
 Upgrade readers first. The updated CLI writes WFD2 by default. Set
@@ -111,13 +127,13 @@ to the release libfastcdc rlib. Use Python 3.11+ on Linux with assertions
 enabled. The paired runner records process wall and CPU times in µs.
 
 ```sh
-rustc --edition=2021 -O upstream.rs --extern fastcdc="$FASTCDC" -o upstream
+bash ../../tools/ci-memory.sh rustc --edition=2021 -O upstream.rs --extern fastcdc="$FASTCDC" -o upstream
 python3 contract.py "$DF" "$WF"
 python3 memory.py "$DF" "$WF"
 python3 paired.py "$DF" "$WF" ./upstream /path/to/xdelta3 > rerun.csv
 python3 paired.py - "$WF" ./upstream /path/to/xdelta3 > direct.csv
 python3 analyse.py rerun.csv direct.csv
-cargo test --manifest-path kernel/Cargo.toml --locked
+bash ../../tools/ci-memory.sh cargo test --manifest-path kernel/Cargo.toml --locked
 python3 extent_smt.py
 python3 compact_smt.py
 bash word.sh

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Source-level check of the reachable unsigned arithmetic. No Mathlib imports.
 set -euo pipefail
+source "$(dirname "$0")/../../tools/ci-memory.sh"
 cd "$(dirname "$0")"
 sha256sum -c - <<'PINS'
 12108a94ac191704b06b4d20895854e049f0637585877460adf39201b06f22ec  ../../src/transfer/extent.rs

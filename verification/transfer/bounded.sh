@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Use one solver and one translation unit at a time.
 set -euo pipefail
+source "$(dirname "$0")/../../tools/ci-memory.sh"
 cd "$(dirname "$0")"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
