@@ -129,6 +129,73 @@ fn diff(a: &Path, ap: &str, b: &Path, bp: &str) -> Result<()> {
     }
     Ok(())
 }
+// The packed representation is just the canonical concatenation of existing
+// content-addressed bucket bytes. The trusted manifest fixes every boundary
+// and digest; the transport additionally pins the complete object's SHA-256.
+const MAX_PACK: u64 = 2_000_000 * 32;
+
+fn pack_plan(index: &Index) -> Result<(Vec<(Id, u64)>, u64)> {
+    let plan = Index::default().remote_plan(index);
+    let total: u64 = plan.iter().map(|(_, n)| n).sum();
+    if total > MAX_PACK {
+        return Err("packed inventory exceeds bound".into());
+    }
+    Ok((plan, total))
+}
+
+fn check_pack<'a>(index: &Index, data: &'a [u8]) -> Result<Vec<(Id, &'a [u8])>> {
+    let (plan, total) = pack_plan(index)?;
+    if data.len() as u64 != total {
+        return Err("packed inventory extent mismatch".into());
+    }
+    let mut rest = data;
+    let mut buckets = Vec::with_capacity(plan.len());
+    for (id, n) in plan {
+        let (bytes, tail) = rest.split_at(n as usize);
+        if sha256(bytes) != id {
+            return Err("packed bucket digest mismatch".into());
+        }
+        buckets.push((id, bytes));
+        rest = tail;
+    }
+    Ok(buckets)
+}
+
+fn pack(dir: &Path, pin: &str, output: &Path) -> Result<()> {
+    let index = open(dir, pin)?;
+    let (plan, total) = pack_plan(&index)?;
+    let mut data = Vec::with_capacity(total as usize);
+    for (id, size) in plan {
+        let b = read_bounded(&dir.join(hex(id)), size)?;
+        if b.len() as u64 != size || sha256(&b) != id {
+            return Err("packed source bucket mismatch".into());
+        }
+        data.extend_from_slice(&b);
+    }
+    write_new(output, &data)?;
+    println!("{} {}", hex(sha256(&data)), total);
+    Ok(())
+}
+
+fn unpack(local: &Path, lp: &str, remote: &Path, rp: &str, input: &Path, pin: &str) -> Result<()> {
+    let a = open(local, lp)?;
+    let b = open(remote, rp)?;
+    let data = read_bounded(input, MAX_PACK)?;
+    if sha256(&data) != parse(pin)? {
+        return Err("packed object digest mismatch".into());
+    }
+    let buckets = check_pack(&b, &data)?;
+    let needed = a.remote_plan(&b);
+    // Verify the entire pack before writing any files; only materialize the
+    // changed buckets needed by the existing exact-difference path.
+    for (id, bytes) in buckets {
+        if needed.iter().any(|(n, _)| *n == id) {
+            write_new(&remote.join(hex(id)), bytes)?;
+        }
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.as_slice() {
@@ -144,6 +211,19 @@ fn main() -> Result<()> {
             for (id,size) in x.remote_plan(&y) { println!("{} {}",hex(id),size); }
             Ok(())
         }
-        _=>Err("usage: wirefold-inventory build NEW_DIR < SHA256_LINES | diff LEFT LEFT_PIN RIGHT RIGHT_PIN | plan LEFT LEFT_PIN RIGHT RIGHT_PIN | check DIR PIN".into())
+        [_,cmd,dir,pin,output] if cmd=="pack" => pack(Path::new(dir),pin,Path::new(output)),
+        [_,cmd,dir,pin,input] if cmd=="pack-check" => {
+            let index=open(Path::new(dir),pin)?;
+            let data=read_bounded(Path::new(input),MAX_PACK)?;
+            check_pack(&index,&data)?;
+            println!("{} {}",hex(sha256(&data)),data.len());
+            Ok(())
+        }
+        [_,cmd,dir,pin] if cmd=="pack-size" => {
+            println!("{}",pack_plan(&open(Path::new(dir),pin)?)?.1);
+            Ok(())
+        }
+        [_,cmd,a,ap,b,bp,input,pin] if cmd=="unpack" => unpack(Path::new(a),ap,Path::new(b),bp,Path::new(input),pin),
+        _=>Err("usage: wirefold-inventory build NEW_DIR < SHA256_LINES | diff LEFT LEFT_PIN RIGHT RIGHT_PIN | plan LEFT LEFT_PIN RIGHT RIGHT_PIN | check DIR PIN | pack DIR PIN OUT | pack-check DIR PIN INPUT | pack-size DIR PIN | unpack LEFT LEFT_PIN RIGHT RIGHT_PIN PACK PACK_PIN".into())
     }
 }
