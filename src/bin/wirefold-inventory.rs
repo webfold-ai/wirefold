@@ -26,14 +26,17 @@ fn parse(s: &str) -> Result<Id> {
     Ok(id)
 }
 fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>> {
-    let f = fs::File::open(path)?;
-    if !f.metadata()?.is_file() {
-        return Err("not regular file".into());
+    let mut f = fs::File::open(path)?;
+    let meta = f.metadata()?;
+    if !meta.is_file() || meta.len() > max {
+        return Err("not a regular file within bound".into());
     }
-    let mut bytes = Vec::new();
-    f.take(max + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > max {
-        return Err("object exceeds bound".into());
+    // Allocate once. Detect shrinkage or growth without doubling the buffer
+    // at the exact limit to read a single overflow byte.
+    let mut bytes = vec![0; usize::try_from(meta.len())?];
+    f.read_exact(&mut bytes)?;
+    if f.read(&mut [0])? != 0 {
+        return Err("file length changed".into());
     }
     Ok(bytes)
 }
@@ -199,7 +202,11 @@ fn unpack(local: &Path, lp: &str, remote: &Path, rp: &str, input: &Path, pin: &s
 #[cfg(feature = "fastcdc-transfer")]
 fn chunk_plan(input: &Path) -> Result<()> {
     let data = read_bounded(input, wirefold::transfer::MAX_BYTES as u64)?;
-    println!("{}", serde_json::to_string(&wirefold::transfer::plan(&data)?)?);
+    writeln!(
+        io::stdout().lock(),
+        "{}",
+        serde_json::to_string(&wirefold::transfer::plan(&data)?)?
+    )?;
     Ok(())
 }
 
@@ -209,49 +216,95 @@ fn delta_pack(base: &Path, target: &Path, dir: &Path) -> Result<()> {
     let new = read_bounded(target, wirefold::transfer::MAX_BYTES as u64)?;
     let (plan, literals) = wirefold::transfer::delta(&old, &new)?;
     let manifest = serde_json::to_vec(&plan)?;
-    // Independently check the complete reconstruction before publishing the manifest.
-    let restored = wirefold::transfer::apply(&old, &plan, sha256(&old), sha256(&new), new.len(),
-        |id, _| Ok(literals[&id].to_vec()))?;
-    if restored != new { return Err("delta verification".into()); }
+    wirefold::transfer::verify_pack(&old, &new, &plan, &literals)?;
     fs::create_dir(dir)?;
-    for (id, data) in literals { write_new(&dir.join(hex(id)), data)?; }
-    write_new(&dir.join("manifest"), &manifest)?;
+    for (id, data) in literals {
+        write_new(&dir.join(hex(id)), data)?;
+    }
+    // The manifest is the only commit marker. Persist both the directory
+    // entry and all its literals before making that marker visible.
+    fs::File::open(parent_of(dir))?.sync_all()?;
     fs::File::open(dir)?.sync_all()?;
-    println!("{}", hex(sha256(&manifest)));
+    publish_new(&dir.join("manifest"), &manifest)?;
+    writeln!(io::stdout().lock(), "{}", hex(sha256(&manifest)))
+        .map_err(|e| format!("pack published, pin delivery failed: {e}"))?;
     Ok(())
 }
 
 #[cfg(feature = "fastcdc-transfer")]
-fn delta_apply(base: &Path, dir: &Path, pin: &str, bp: &str, tp: &str, output: &Path) -> Result<()> {
+fn delta_apply(
+    base: &Path,
+    dir: &Path,
+    pin: &str,
+    bp: &str,
+    tp: &str,
+    output: &Path,
+) -> Result<()> {
     let old = read_bounded(base, wirefold::transfer::MAX_BYTES as u64)?;
     let manifest = read_bounded(&dir.join("manifest"), 2 * 1024 * 1024)?;
-    if sha256(&manifest) != parse(pin)? { return Err("delta manifest pin".into()); }
+    if sha256(&manifest) != parse(pin)? {
+        return Err("delta manifest pin".into());
+    }
     let plan = serde_json::from_slice(&manifest)?;
-    let bytes = wirefold::transfer::apply(&old, &plan, parse(bp)?, parse(tp)?, wirefold::transfer::MAX_BYTES,
-        |id, len| read_bounded(&dir.join(hex(id)), len as u64).map_err(|e| anyhow::anyhow!("{e}")))?;
-    // Verify first, then publish via no-clobber hard link from a private sibling.
-    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let bytes = wirefold::transfer::apply(
+        &old,
+        &plan,
+        parse(bp)?,
+        parse(tp)?,
+        wirefold::transfer::MAX_BYTES,
+        |id, len| read_bounded(&dir.join(hex(id)), len as u64).map_err(|e| anyhow::anyhow!("{e}")),
+    )?;
+    publish_new(output, &bytes)
+}
+
+#[cfg(feature = "fastcdc-transfer")]
+fn parent_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+// Requires a trusted, stable parent on a filesystem supporting hard links.
+// No code after the successful link removes or replaces the destination.
+#[cfg(feature = "fastcdc-transfer")]
+fn publish_new(output: &Path, bytes: &[u8]) -> Result<()> {
+    let parent = parent_of(output);
+    let directory = fs::File::open(parent)?;
     let mut temporary = None;
     for attempt in 0..100 {
         let path = parent.join(format!(".wirefold-delta-{}-{attempt}", std::process::id()));
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => { temporary = Some((path, file)); break; }
+        if path.file_name() == output.file_name() {
+            continue;
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(file) => {
+                temporary = Some((path, file));
+                break;
+            }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e.into()),
         }
     }
     let (path, mut file) = temporary.ok_or("temporary file collision")?;
-    let published = (|| -> Result<()> {
-        file.write_all(&bytes)?;
+    let publish = (|| -> io::Result<()> {
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::hard_link(&path, output)?;
-        fs::File::open(parent)?.sync_all()?;
-        Ok(())
+        fs::hard_link(&path, output)
     })();
     let cleanup = fs::remove_file(&path);
-    published?;
-    cleanup?;
+    publish?;
+    directory
+        .sync_all()
+        .map_err(|e| format!("published, durability unknown: {e}"))?;
+    cleanup.map_err(|e| format!("published, temporary cleanup failed: {e}"))?;
     Ok(())
 }
 

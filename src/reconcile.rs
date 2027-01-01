@@ -70,10 +70,7 @@ impl Page {
         {
             return Err(Error::Integrity);
         }
-        let ids = bytes
-            .chunks_exact(32)
-            .map(|c| <Id>::try_from(c).unwrap())
-            .collect::<Vec<_>>();
+        let ids = bytes.as_chunks::<32>().0.to_vec();
         if ids.iter().any(|id| usize::from(id[0]) != bucket) || ids.windows(2).any(|p| p[0] >= p[1])
         {
             return Err(Error::Integrity);
@@ -112,7 +109,11 @@ impl Index {
             return Err(Error::Integrity);
         }
         let mut out = Self::default();
-        for (m, row) in out.meta.iter_mut().zip(bytes[8..].chunks_exact(RECORD)) {
+        for (m, row) in out
+            .meta
+            .iter_mut()
+            .zip(bytes[HEADER.len()..].as_chunks::<RECORD>().0)
+        {
             *m = Meta {
                 count: u64::from_le_bytes(row[..8].try_into().unwrap()),
                 sum: row[8..40].try_into().unwrap(),

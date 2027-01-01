@@ -1,0 +1,13 @@
+[package]
+name = "transfer_kernel"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+path = "lib.rs"
+
+[dev-dependencies]
+hegeltest = "=0.54.10"

@@ -14,29 +14,57 @@ wirefold-inventory delta-pack BASE TARGET NEW_DIRECTORY
 wirefold-inventory delta-apply BASE DIRECTORY MANIFEST_SHA BASE_SHA TARGET_SHA NEW_FILE
 ```
 
-Delta manifests and literals are transport derivatives, not new canonical
-formats. Copy/literal plans preserve order, support duplicate literal
-reuse, enforce checked extents, bind independently authorized base/target,
-and reconstruct the exact SHA-256 target before publication. CLI verifies
-the entire manifest digest, bounds the input/output (64 MiB), and uses
-no-clobber publication. Input paths must be immutable/trusted; a fetch
-adapter must enforce the response budget before allocation. The library
-materializes the complete target in memory, not a streaming durable store.
-The caller owns ACL/ref updates, storage transactions, and cleanup of
-unpublished orphan literal files.
+## Commit point and limits
 
-The TLA+ model `Delta.tla` describes a bounded three-chunk abstract
-preflight/read/verify/publish/abort contract. The separate Python state
-explorer executed 174 reachable states, 206 edges, no Safety violation;
-removing the verification guard gives a two-transition counterexample.
-The model and executable oracle do not prove the Rust implementation,
-cryptography, actual crash durability, or upstream FastCDC. TLC/Everystate
-not installed in this executor; execute both cfg files there. Rust tests
-(seed insertion, property roundtrip, bounds before fetch) are added but
-not built because Rust/Cargo is absent. The lock entry is copied exactly
-from the previously pinned upstream package; run Cargo locked qualification
-before accepting. No new native performance receipt in this environment.
+The CLI accepts immutable regular files and trusted stable directories on a
+local filesystem with hard links and directory fsync. Each input and the
+reconstructed target is capped at 64 MiB, a literal at 256 KiB, manifest
+JSON at 2 MiB and decoded operations at 4,097. These are per-object limits.
+The library fetch callback must cap its own response before allocating.
+Pack checks reconstructed spans directly against the original target.
+Apply holds the base, target and a bounded literal plus metadata.
 
-Proof boundary for Charon/Aeneas/Lean4: extract pure extent and copy-plan
-laws separately from FastCDC, SHA, allocators, filesystem and remote I/O.
-Do not claim extraction of external crates or proof of the full codec.
+New pack directories may exist before commit. A reader must require the
+manifest and its independent pin. Pack syncs the literals and directory
+entries first. Both manifest and output use a file synced before an
+exclusive hard link into place. A failed pre-link operation can leave
+unpublished pack objects. A crash can leave a staging file. A nonzero
+exit after linking (including failed directory sync or pin delivery) can
+leave a complete, visible destination. Verify independently before retry.
+No guarantee covers hostile parent-directory replacement, power loss,
+distributed transactions or automatic orphan collection.
+
+## Reproduce
+
+From this directory, set DF and WF to native dfdiff and wirefold-inventory.
+Use Python 3.11+ on Linux with assertions enabled. Build upstream.rs with
+rustc --edition=2021 -O --extern fastcdc=/path/to/libfastcdc.rlib -o upstream
+against the pinned upstream release.
+
+```sh
+python3 contract.py "$DF" "$WF"
+python3 memory.py "$DF" "$WF"
+python3 paired.py "$DF" "$WF" ./upstream /path/to/xdelta3 > rerun.csv
+cargo test --manifest-path kernel/Cargo.toml --locked
+python3 extent_smt.py
+lean Extent.lean
+bash extract.sh --extract-only
+bash extract.sh
+everystate Delta.tla
+everystate Publication.tla
+# Negative controls must report a Safety violation
+everystate -config Delta-mutant.cfg Delta.tla
+everystate -config Publication-mutant.cfg Publication.tla
+```
+
+TLC uses the same arguments after java -cp /path/to/tla2tools.jar tlc2.TLC.
+The standalone kernel includes the actual production extent source. The
+extraction script uses proofs/PINS and the repository setup runner. Install
+the pinned nightly first. Only primitive arithmetic and Option constructors
+are reached, so Charon uses the distributed sysroot. The script regenerates
+TransferKernel.lean and compares it byte-for-byte. The full mode additionally
+requires the existing proofs/lean environment with Aeneas and Mathlib.
+The separate Extent.lean model states the guard equivalence, bounded sum
+and adjacent span laws. It does not establish refinement of extracted Rust.
+
+See [the run record](RUN.md) and [paired observations](paired.csv).
