@@ -146,6 +146,16 @@ fn try_live(
     format: Format,
     approved: &[Url],
     clock: impl Fn() -> OffsetDateTime,
+    attempt: impl FnMut(&Url) -> Result<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    let live = decode(body, format, clock())?;
+    try_records(&live, approved, clock, attempt)
+}
+
+fn try_records(
+    live: &[Location],
+    approved: &[Url],
+    clock: impl Fn() -> OffsetDateTime,
     mut attempt: impl FnMut(&Url) -> Result<Option<Vec<u8>>>,
 ) -> Result<Vec<u8>> {
     ensure!(
@@ -154,9 +164,9 @@ fn try_live(
     );
     let mut seen = std::collections::HashSet::new();
     let mut attempts = 0;
-    for location in decode(body, format, clock())? {
+    for location in live {
         let ceiling = date(&location.expires)?;
-        for addr in location.addrs {
+        for addr in &location.addrs {
             let url = Url::parse(&addr.url)?;
             if !rasl::https(&url) || !approved.contains(&url) {
                 continue;
@@ -199,6 +209,53 @@ pub fn retrieve_span(
     format: Format,
     approved: &[Url],
     clock: impl Fn() -> OffsetDateTime,
+    fetch: impl FnMut(&Url, Span, usize) -> Result<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    let live = decode(body, format, clock())?;
+    read_span(span, &live, approved, clock, fetch)
+}
+
+/// Bind one immutable object for repeated AgentVFS reads. Parse discovery
+/// once and recheck location expiry on every read. Refresh by rebinding.
+#[cfg(feature = "bao-ranges")]
+pub fn span_reader(
+    cid: Cid,
+    total: u64,
+    body: &[u8],
+    format: Format,
+    approved: Vec<Url>,
+    clock: impl Fn() -> OffsetDateTime + Send + Sync + 'static,
+    fetch: impl Fn(&Url, Span, usize) -> Result<Option<Vec<u8>>> + Send + Sync + 'static,
+) -> Result<impl Fn(u64, u64) -> Result<Vec<u8>> + Send + Sync + 'static> {
+    let live = decode(body, format, clock())?;
+    ensure!(
+        cid.codec() == super::Codec::Raw
+            && cid.multihash_type() == super::Multihash::Blake3
+            && !approved.is_empty()
+            && approved.len() <= 128,
+        "invalid binding"
+    );
+    Ok(move |start, len| {
+        read_span(
+            Span {
+                cid,
+                total,
+                start,
+                len,
+            },
+            &live,
+            &approved,
+            &clock,
+            &fetch,
+        )
+    })
+}
+#[cfg(feature = "bao-ranges")]
+fn read_span(
+    span: Span,
+    live: &[Location],
+    approved: &[Url],
+    clock: impl Fn() -> OffsetDateTime,
     mut fetch: impl FnMut(&Url, Span, usize) -> Result<Option<Vec<u8>>>,
 ) -> Result<Vec<u8>> {
     use super::{bao_pages, Codec, Multihash};
@@ -212,7 +269,7 @@ pub fn retrieve_span(
                 .is_some_and(|end| end <= span.total),
         "invalid span"
     );
-    try_live(body, format, approved, clock, |url| {
+    try_records(live, approved, clock, |url| {
         let Some(proof) = fetch(url, span, bao_pages::MAX_SPAN_PROOF)? else {
             return Ok(None);
         };
