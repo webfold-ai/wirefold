@@ -31,15 +31,15 @@ wirefold_derive = { version = "0.1.0", path = "wirefold_derive", optional = true
 serde = { version = "1", default-features = false, features = ["std"], optional = true }
 
 # Optional interoperability; the legacy codec and ContentId stay unchanged.
-dasl = { git = "https://github.com/n0-computer/dasl", rev = "2cac295525645798d32906f08d5460823f7565cc", optional = true }
-iroh-car = { git = "https://github.com/n0-computer/iroh-car", rev = "d682fac80d10f690cafd204776e912656691929d", optional = true }
+dasl = { version = "=0.2.0", git = "https://github.com/n0-computer/dasl", rev = "2cac295525645798d32906f08d5460823f7565cc", optional = true }
+iroh-car = { version = "=0.5.0", git = "https://github.com/n0-computer/iroh-car", rev = "d682fac80d10f690cafd204776e912656691929d", optional = true }
 cid = { version = "0.11", optional = true }
 sha2 = { version = "0.10", optional = true }
 blake3 = { version = "1.8", optional = true }
 bao = { version = "=0.13.1", optional = true }
-serde_json = { version = "1", optional = true }
+serde_json = { version = "1.0.157", optional = true }
 url = { version = "2.5", optional = true }
-time = { version = "=0.3.44", features = ["parsing"], optional = true }
+time = { version = "=0.3.47", features = ["parsing"], optional = true }
 anyhow = { version = "1", optional = true }
 # Same pinned upstream version as the existing native chunk benchmark; opt-in only.
 fastcdc = { version = "=4.0.1", optional = true }

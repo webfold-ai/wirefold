@@ -13,7 +13,7 @@ fetch() {
     git -C "$work/$1" checkout -q --detach FETCH_HEAD
     test "$(git -C "$work/$1" rev-parse HEAD)" = "$3"
 }
-fetch df webfold-ai/difffold 22814aa9406f1ea7fb594d48ba9e573d780e54b6
+fetch df webfold-ai/difffold 2f187e10344db12c311278835e8538c62233813c
 fetch xd jmacd/xdelta 3422850e9f60639e9bc4c70d081430967550ad1d
 test "$(git -C "$work/xd" rev-parse HEAD:xdelta3/xdelta3.c)" = 94290732ee029d949ddd00a0fd1ac448ce749577
 (cd "$work/df" && bash tools/locked-transfer.sh)

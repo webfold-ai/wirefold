@@ -71,6 +71,42 @@ pub enum Span<'a> {
     Literal(&'a [u8]),
 }
 
+/// Everything needed to check the command is in at most two four-byte
+/// integers. Literal bytes are opaque and need not be read by the parser.
+pub(crate) enum Body {
+    Copy(usize, usize),
+    Literal(usize),
+}
+
+pub(crate) fn header(
+    prefix: &[u8],
+    available: usize,
+    cursor: usize,
+    limit: usize,
+    base_size: usize,
+) -> Result<(usize, usize, Body), &'static str> {
+    use super::extent::checked_extent;
+    if prefix.len() != available.min(8) {
+        return Err("command prefix");
+    }
+    let mut rest = prefix;
+    let tag = integer(&mut rest)?;
+    let len = tag >> 1;
+    let next = checked_extent(cursor, len, limit).ok_or("output extent")?;
+    let body = if tag & 1 == 1 {
+        let addr = integer(&mut rest)?;
+        let start = if addr == 0 { cursor } else { addr - 1 };
+        let end = checked_extent(start, len, base_size).ok_or("copy extent")?;
+        Body::Copy(start, end)
+    } else {
+        if len > available - (prefix.len() - rest.len()) {
+            return Err("literal extent");
+        }
+        Body::Literal(len)
+    };
+    Ok((next, prefix.len() - rest.len(), body))
+}
+
 /// Consume one complete tag, address or literal and advance the output position.
 pub fn command<'a>(
     input: &mut &'a [u8],
@@ -78,22 +114,20 @@ pub fn command<'a>(
     limit: usize,
     base_size: usize,
 ) -> Result<(usize, Span<'a>), &'static str> {
-    use super::extent::checked_extent;
-    let tag = integer(input)?;
-    let len = tag >> 1;
-    let next = checked_extent(cursor, len, limit).ok_or("output extent")?;
-    let span = if tag & 1 == 1 {
-        let addr = integer(input)?;
-        let start = if addr == 0 { cursor } else { addr - 1 };
-        let end = checked_extent(start, len, base_size).ok_or("copy extent")?;
-        Span::Copy(start, end)
-    } else {
-        if len > input.len() {
-            return Err("literal extent");
+    let data = *input;
+    let prefix = &data[..data.len().min(8)];
+    let (next, used, body) = header(prefix, data.len(), cursor, limit, base_size)?;
+    let rest = &data[used..];
+    let span = match body {
+        Body::Copy(start, end) => {
+            *input = rest;
+            Span::Copy(start, end)
         }
-        let (bytes, rest) = input.split_at(len);
-        *input = rest;
-        Span::Literal(bytes)
+        Body::Literal(len) => {
+            let (bytes, tail) = rest.split_at(len);
+            *input = tail;
+            Span::Literal(bytes)
+        }
     };
     Ok((next, span))
 }
