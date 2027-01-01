@@ -113,44 +113,39 @@ fn no_clobber() {
     assert!(staged.get().is_some() == (write && !cleanup));
 }
 
-// Each candidate is identified by its attempt number. The output can
-// equal any one candidate, or none. The open call may independently
-// report a collision, a fatal error or an exclusive handle each time.
+// A reachable trace is a prefix of collisions, skipping the destination,
+// followed by exactly one success or fatal error, or by exhaustion. Select
+// that terminal attempt symbolically instead of allocating 100 handles.
+// When no creation terminates, any stop >= 100 represents the trace.
 #[kani::proof]
 #[kani::unwind(102)]
 fn private_reservation() {
     use std::cell::Cell;
-    let output: u32 = kani::any();
+    let (output, stop, fatal, handle): (u32, u32, bool, u64) = kani::any();
     let attempts = Cell::new(0);
-    let opened = Cell::new(0);
-    let terminal = Cell::new(None);
     let actual = reserve(
         |i| {
-            assert!(terminal.get().is_none() && i < 100 && i == attempts.get());
+            assert!(i < 100 && i == attempts.get());
             attempts.set(i + 1);
             i
         },
         |&p| p == output,
         |&p| {
             assert!(p != output && p + 1 == attempts.get());
-            opened.set(opened.get() + 1);
-            match kani::any::<u8>() {
-                0 => Ok(None),
-                1 => {
-                    terminal.set(Some(Err(p)));
-                    Err(p)
-                }
-                _ => {
-                    let handle: u64 = kani::any();
-                    terminal.set(Some(Ok(Some((p, handle)))));
-                    Ok(Some(handle))
-                }
+            if p != stop {
+                Ok(None)
+            } else if fatal {
+                Err(p)
+            } else {
+                Ok(Some(handle))
             }
         },
     );
-    assert!(opened.get() + u32::from(output < attempts.get()) == attempts.get());
-    assert!(actual == terminal.get().unwrap_or(Ok(None)));
-    if actual == Ok(None) {
-        assert!(attempts.get() == 100);
+    if stop >= 100 || stop == output {
+        assert!(attempts.get() == 100 && actual == Ok(None));
+    } else {
+        assert!(attempts.get() == stop + 1);
+        let expected = if fatal { Err(stop) } else { Ok(Some((stop, handle))) };
+        assert!(actual == expected);
     }
 }
