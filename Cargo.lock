@@ -430,6 +430,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastcdc"
+version = "4.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77af40d8a8dadb92dc178569a5f5edb5f3056e98255c2de48ab5d59a52892e0c"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1403,6 +1409,7 @@ dependencies = [
  "blake3",
  "cid",
  "dasl",
+ "fastcdc",
  "iroh-car",
  "itoa",
  "proptest",

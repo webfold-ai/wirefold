@@ -196,9 +196,74 @@ fn unpack(local: &Path, lp: &str, remote: &Path, rp: &str, input: &Path, pin: &s
     Ok(())
 }
 
+#[cfg(feature = "fastcdc-transfer")]
+fn chunk_plan(input: &Path) -> Result<()> {
+    let data = read_bounded(input, wirefold::transfer::MAX_BYTES as u64)?;
+    println!("{}", serde_json::to_string(&wirefold::transfer::plan(&data)?)?);
+    Ok(())
+}
+
+#[cfg(feature = "fastcdc-transfer")]
+fn delta_pack(base: &Path, target: &Path, dir: &Path) -> Result<()> {
+    let old = read_bounded(base, wirefold::transfer::MAX_BYTES as u64)?;
+    let new = read_bounded(target, wirefold::transfer::MAX_BYTES as u64)?;
+    let (plan, literals) = wirefold::transfer::delta(&old, &new)?;
+    let manifest = serde_json::to_vec(&plan)?;
+    // Independently check the complete reconstruction before publishing the manifest.
+    let restored = wirefold::transfer::apply(&old, &plan, sha256(&old), sha256(&new), new.len(),
+        |id, _| Ok(literals[&id].to_vec()))?;
+    if restored != new { return Err("delta verification".into()); }
+    fs::create_dir(dir)?;
+    for (id, data) in literals { write_new(&dir.join(hex(id)), data)?; }
+    write_new(&dir.join("manifest"), &manifest)?;
+    fs::File::open(dir)?.sync_all()?;
+    println!("{}", hex(sha256(&manifest)));
+    Ok(())
+}
+
+#[cfg(feature = "fastcdc-transfer")]
+fn delta_apply(base: &Path, dir: &Path, pin: &str, bp: &str, tp: &str, output: &Path) -> Result<()> {
+    let old = read_bounded(base, wirefold::transfer::MAX_BYTES as u64)?;
+    let manifest = read_bounded(&dir.join("manifest"), 2 * 1024 * 1024)?;
+    if sha256(&manifest) != parse(pin)? { return Err("delta manifest pin".into()); }
+    let plan = serde_json::from_slice(&manifest)?;
+    let bytes = wirefold::transfer::apply(&old, &plan, parse(bp)?, parse(tp)?, wirefold::transfer::MAX_BYTES,
+        |id, len| read_bounded(&dir.join(hex(id)), len as u64).map_err(|e| anyhow::anyhow!("{e}")))?;
+    // Verify first, then publish via no-clobber hard link from a private sibling.
+    let parent = output.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let mut temporary = None;
+    for attempt in 0..100 {
+        let path = parent.join(format!(".wirefold-delta-{}-{attempt}", std::process::id()));
+        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => { temporary = Some((path, file)); break; }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let (path, mut file) = temporary.ok_or("temporary file collision")?;
+    let published = (|| -> Result<()> {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::hard_link(&path, output)?;
+        fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    })();
+    let cleanup = fs::remove_file(&path);
+    published?;
+    cleanup?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().collect();
     match args.as_slice() {
+        #[cfg(feature = "fastcdc-transfer")]
+        [_,cmd,input] if cmd=="chunk-plan" => chunk_plan(Path::new(input)),
+        #[cfg(feature = "fastcdc-transfer")]
+        [_,cmd,base,target,dir] if cmd=="delta-pack" => delta_pack(Path::new(base),Path::new(target),Path::new(dir)),
+        #[cfg(feature = "fastcdc-transfer")]
+        [_,cmd,base,dir,pin,bp,tp,out] if cmd=="delta-apply" => delta_apply(Path::new(base),Path::new(dir),pin,bp,tp,Path::new(out)),
         [_,cmd,dir] if cmd=="build" => build(Path::new(dir)),
         [_,cmd,a,ap,b,bp] if cmd=="diff" => diff(Path::new(a),ap,Path::new(b),bp),
         [_,cmd,dir,pin] if cmd=="check" => {
@@ -224,6 +289,6 @@ fn main() -> Result<()> {
             Ok(())
         }
         [_,cmd,a,ap,b,bp,input,pin] if cmd=="unpack" => unpack(Path::new(a),ap,Path::new(b),bp,Path::new(input),pin),
-        _=>Err("usage: wirefold-inventory build NEW_DIR < SHA256_LINES | diff LEFT LEFT_PIN RIGHT RIGHT_PIN | plan LEFT LEFT_PIN RIGHT RIGHT_PIN | check DIR PIN | pack DIR PIN OUT | pack-check DIR PIN INPUT | pack-size DIR PIN | unpack LEFT LEFT_PIN RIGHT RIGHT_PIN PACK PACK_PIN".into())
+        _=>Err("usage: wirefold-inventory build NEW_DIR < SHA256_LINES | diff LEFT LEFT_PIN RIGHT RIGHT_PIN | plan LEFT LEFT_PIN RIGHT RIGHT_PIN | check DIR PIN | pack DIR PIN OUT | pack-check DIR PIN INPUT | pack-size DIR PIN | unpack LEFT LEFT_PIN RIGHT RIGHT_PIN PACK PACK_PIN | (--features fastcdc-transfer) chunk-plan FILE | delta-pack BASE TARGET NEW_DIR | delta-apply BASE DIR MANIFEST_PIN BASE_PIN TARGET_PIN OUT".into())
     }
 }

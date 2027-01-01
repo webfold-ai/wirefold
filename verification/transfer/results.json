@@ -1,0 +1,49 @@
+{
+  "normal": {
+    "states": 174,
+    "edges": 206,
+    "violation": null
+  },
+  "mutant": {
+    "states": 168,
+    "edges": 184,
+    "violation": [
+      [
+        "initial",
+        0,
+        true,
+        true,
+        false,
+        [
+          false,
+          false,
+          false
+        ]
+      ],
+      [
+        "reading",
+        0,
+        true,
+        true,
+        false,
+        [
+          false,
+          false,
+          false
+        ]
+      ],
+      [
+        "published",
+        0,
+        true,
+        true,
+        false,
+        [
+          false,
+          false,
+          false
+        ]
+      ]
+    ]
+  }
+}
