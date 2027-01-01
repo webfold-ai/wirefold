@@ -133,3 +133,8 @@ required-features = ["content-addressing"]
 [[example]]
 name = "bao_pages"
 required-features = ["bao-ranges"]
+
+[[bin]]
+name = "wirefold-projection"
+path = "src/bin/wirefold-projection.rs"
+required-features = ["content-addressing"]
