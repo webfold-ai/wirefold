@@ -21,7 +21,7 @@ no-debug build changes compiler memory use without editing workspace profiles.
 
 Upgrade readers first. The updated CLI writes WFD2 by default. Set
 WIREFOLD_DELTA_FORMAT=v1 to write legacy packs for older readers. Apply
-recognises both formats regardless of the writer setting. Difffold #47
+recognises v1, WFD2 and WFD3 regardless of the writer setting. Difffold #47
 can override the setting per pack. The existing Rust delta and apply
 functions retain their v1 representation. The new compact module provides
 WFD2. No canonical DASL, BDASL or CAR format changes.
@@ -34,6 +34,22 @@ authenticates inline data with the full manifest digest. It has no chunk
 fetches or per-operation digests. Compact transfers use Apeiron for short
 contiguous inputs and the existing sha2 dependency for large or segmented
 buffers. Chunk plans and v1 retain their Apeiron identities.
+
+## Opt-in dense encoding
+
+Set WIREFOLD_DELTA_FORMAT=v3 on pack after upgrading readers. The writer
+chooses the shortest verified candidate. WFD2 remains the default and
+the fallback. A WFD3 packet has a five-byte header and exactly one
+Zstandard frame with a known content size. Mode 1 expands to a complete
+WFD2 mode-1 program of at most 2 MiB. Mode 2 expands directly to the target
+with the immutable base as a raw prefix. The prefix is borrowed, including
+when it begins with dictionary magic. This is a single-use reference.
+Nested packets, appended frames, missing lengths and excess output fail.
+Compressed packets are limited to 2 MiB. The decoder caps target length at
+the smaller of caller budget and 64 MiB, and caps the window log at 26.
+The writer replays each selected frame. Level 12 prefix matching trades
+packing CPU and memory for space. Zstandard adds a native build dependency
+to the optional transfer feature. It is absent from ordinary codec builds.
 
 ## WFD2 byte layout
 
@@ -52,9 +68,11 @@ precedes that many literal bytes. An odd tag adds one to the doubled
 length and precedes a base address. Address zero means the current output
 offset. Other addresses encode the source offset plus one. Validate the
 entire program before allocating output, including exact final length,
-source and destination extents, count and budget. All modes check the
-base and manifest before reconstruction and the final identity before
-publication.
+source and destination extents, count and budget. The decoder checks the manifest before reconstruction.
+For bases of at least 512 KiB it may overlap base hashing with private,
+bounded reconstruction and target hashing. It joins the worker and requires
+all three identities before returning any output. Thread creation failure
+falls back to sequential verification.
 
 The encoder trims equal ends and detects exactly recurring edits. In
 the remaining region FastCDC partitions the search. The matcher checks
@@ -133,3 +151,37 @@ See [the generated guard and replay proofs](PROOF.md) for the stronger
 
 See the [WFD2 run record](RUN-v2.md) and [raw pairs](paired-v2.csv).
 [The earlier v1 run](RUN.md) used the paired.py at revision 353009ee.
+
+## Native verification of the parser, pin checks and publication
+
+From verification/transfer, with Kani 0.69.0 and CBMC 6.11.0 available,
+run the production Rust operations directly. The SHA check needs a checkout
+of the Apeiron revision in Cargo.lock. hash.sh rejects a mismatched file.
+
+```sh
+bash bounded.sh
+bash hash.sh /absolute/path/to/apeiron
+python3 dense.py "$DF" "$WF"
+```
+
+The separate harnesses keep one symbolic translation in memory at a time.
+The full extract.sh gate runs Aeneas with its original import and a single
+Lean process after releasing Lake. To use a preinstalled matching closure
+set WIREFOLD_FULL_LEAN_PATH to the compiled Aeneas, Mathlib and package
+search paths. The command still requires the pinned Lean on PATH. Neither
+the scalar gate nor the Kani checks substitute for full.sh.
+
+## Published file comparisons
+
+```sh
+python3 real.py /tmp/revision-cache
+python3 real.py /tmp/revision-cache "$DF" "$WF" "$CDC" "$XD" 9 > local.csv 2> pins.txt
+python3 real_stats.py local.csv
+```
+
+Use a fresh cache. The first command reads selected npm archive members
+without executing package code. Compare the input digests in pins.txt to
+revision-pins.txt. Repeated rows reuse the same encoding, plan and patch
+bytes. See [the evidence and limitations](RUN-v3.md).
+
+For v3 RSS measurements run `python3 memory.py "$DF" "$WF" v3`.

@@ -30,19 +30,9 @@ if [[ ${1:-} == --scalars ]]; then
     echo "Checked the generated guard with the pinned Aeneas arithmetic and ITree modules."
     exit 0
 fi
-bash word.sh
 if [[ ${1:-} == --word ]]; then
+    bash word.sh
     echo "Extraction and translated finite-word check only. Full Aeneas import skipped."
     exit 0
 fi
-# Keep the full integration gate. Reuse the import in a single Lean process
-# and check the exact same refinement declarations against the full library.
-{
-    cat "$generated"
-    sed '/^import /d' Extent.lean Guard.lean Refinement.lean Replay.lean
-} > "$out/Full.lean"
-(
-  cd "$root/proofs/lean"
-  lake env lean -j1 "$out/Full.lean" | tee "$out/full.log"
-)
-bash audit.sh "$out/full.log"
+bash full.sh

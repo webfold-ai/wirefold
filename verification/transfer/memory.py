@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 import tempfile
 
-df, wf = [str(Path(p).resolve()) for p in sys.argv[1:]]
+df, wf = [str(Path(p).resolve()) for p in sys.argv[1:3]]
 
 
 def measure(stage, *args):
@@ -23,7 +23,9 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-os.environ["WIREFOLD_DELTA_FORMAT"] = "v2"
+version = sys.argv[3] if len(sys.argv) == 4 else "v2"
+assert version in ("v2","v3") and len(sys.argv) in (3,4)
+os.environ["WIREFOLD_DELTA_FORMAT"] = version
 print("mib,case,pack_kib,apply_kib", flush=True)
 for size in [1, 16, 64]:
     for case, mode in [("same", 3), ("insert", 1), ("raw", 0)]:
@@ -46,7 +48,12 @@ for size in [1, 16, 64]:
             bp, tp = digest("base"), digest("target")
             pack = measure("pack", "base", "target", "dir")
             with open("dir/manifest", "rb") as f:
-                assert f.read(5) == b"WFD2" + bytes([mode])
+                header = f.read(5)
+                if version == "v3" and case == "raw":
+                    assert header == b"WFD3\x02"
+                    case = "prefix"
+                else:
+                    assert header == b"WFD2" + bytes([mode])
             mp = digest("dir/manifest")
             assert Path("stdout").read_text().strip() == mp
             apply = measure("apply", "base", "dir", mp, bp, tp, "restored")
