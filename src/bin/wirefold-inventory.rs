@@ -216,9 +216,10 @@ fn delta_pack(base: &Path, target: &Path, dir: &Path) -> Result<()> {
     let new = read_bounded(target, wirefold::transfer::MAX_BYTES as u64)?;
     match std::env::var_os("WIREFOLD_DELTA_FORMAT").as_deref() {
         Some(v) if v == "v1" => {}
-        None => return compact_pack(&old, &new, dir),
-        Some(v) if v == "v2" => return compact_pack(&old, &new, dir),
-        _ => return Err("WIREFOLD_DELTA_FORMAT must be v1 or v2".into()),
+        None => return compact_pack(&old, &new, dir, false),
+        Some(v) if v == "v2" => return compact_pack(&old, &new, dir, false),
+        Some(v) if v == "v3" => return compact_pack(&old, &new, dir, true),
+        _ => return Err("WIREFOLD_DELTA_FORMAT must be v1, v2 or v3".into()),
     }
     let (plan, literals) = wirefold::transfer::delta(&old, &new)?;
     let manifest = serde_json::to_vec(&plan)?;
@@ -238,8 +239,13 @@ fn delta_pack(base: &Path, target: &Path, dir: &Path) -> Result<()> {
 }
 
 #[cfg(feature = "fastcdc-transfer")]
-fn compact_pack(base: &[u8], target: &[u8], dir: &Path) -> Result<()> {
-    let packet = wirefold::transfer::compact::encode(base, target)?;
+fn compact_pack(base: &[u8], target: &[u8], dir: &Path, compress: bool) -> Result<()> {
+    use wirefold::transfer::compact;
+    let packet = if compress {
+        compact::encode_dense(base, target)?
+    } else {
+        compact::encode(base, target)?
+    };
     let pin = packet.pin();
     fs::create_dir(dir)?;
     fs::File::open(parent_of(dir))?.sync_all()?;
@@ -270,7 +276,7 @@ fn delta_apply(
         2 * 1024 * 1024
     };
     let manifest = read_bounded(&path, max as u64)?;
-    if manifest.starts_with(b"WFD2") {
+    if manifest.starts_with(b"WFD2") || manifest.starts_with(b"WFD3") {
         let bytes = compact::decode(
             &old,
             &manifest,
@@ -339,21 +345,24 @@ fn publish_parts(output: &Path, prefix: &[u8], bytes: &[u8]) -> Result<()> {
             Err(e) => return Err(e.into()),
         }
     }
-    let (path, mut file) = temporary.ok_or("temporary file collision")?;
-    let publish = (|| -> io::Result<()> {
-        file.write_all(prefix)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::hard_link(&path, output)
-    })();
-    let cleanup = fs::remove_file(&path);
-    publish?;
-    directory
-        .sync_all()
-        .map_err(|e| format!("published, durability unknown: {e}"))?;
-    cleanup.map_err(|e| format!("published, temporary cleanup failed: {e}"))?;
-    Ok(())
+    use wirefold::transfer::edges::{publish, PublicationError::*};
+    let (path, file) = temporary.ok_or("temporary file collision")?;
+    match publish(
+        file,
+        |f| {
+            f.write_all(prefix)?;
+            f.write_all(bytes)
+        },
+        |f| f.sync_all(),
+        || fs::hard_link(&path, output),
+        || fs::remove_file(&path),
+        || directory.sync_all(),
+    ) {
+        Ok(()) => Ok(()),
+        Err(Unpublished(e)) => Err(e.into()),
+        Err(Durability(e)) => Err(format!("published, durability unknown: {e}").into()),
+        Err(Cleanup(e)) => Err(format!("published, temporary cleanup failed: {e}").into()),
+    }
 }
 
 fn main() -> Result<()> {

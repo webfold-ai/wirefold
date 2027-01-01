@@ -1,6 +1,8 @@
 //! Bounded FastCDC transfer plans and authenticated copy/literal deltas.
 //! A plan is a transport hint; the independently pinned complete object wins.
 pub mod compact;
+#[doc(hidden)]
+pub mod edges;
 mod extent;
 use apeiron::crypto::sha256::sha256;
 use extent::checked_extent;

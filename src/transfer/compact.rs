@@ -1,6 +1,6 @@
 //! Single-file WFD2 transport for an independently authenticated base/target pair.
 //! The caller must retain the three pins. Index hits are never trusted as equality.
-use super::{extent::checked_extent, Digest, MAX_BYTES, PROFILE};
+use super::{Digest, MAX_BYTES, PROFILE};
 use anyhow::{ensure, Result};
 use sha2::{Digest as _, Sha256};
 use std::borrow::Cow;
@@ -65,19 +65,13 @@ fn put(buf: &mut Vec<u8>, mut n: usize) {
 }
 
 fn get(input: &mut &[u8]) -> Result<usize> {
-    let mut n = 0;
-    for shift in [0, 7, 14, 21] {
-        let (&b, rest) = input
-            .split_first()
-            .ok_or_else(|| anyhow::anyhow!("truncated integer"))?;
-        *input = rest;
-        n |= usize::from(b & 127) << shift;
-        if b < 128 {
-            ensure!(shift == 0 || b != 0, "noncanonical integer");
-            return Ok(n);
-        }
-    }
-    anyhow::bail!("integer out of range")
+    super::edges::integer(input).map_err(anyhow::Error::msg)
+}
+
+fn authentic(data: &[u8], pin: Digest) -> bool {
+    super::edges::authentic(data, pin, apeiron::crypto::sha256::sha256, |b| {
+        Sha256::digest(b).into()
+    })
 }
 
 fn common(a: &[u8], b: &[u8]) -> usize {
@@ -280,20 +274,13 @@ fn walk(
         if data.is_empty() {
             break;
         }
-        let op = get(&mut data)?;
-        let len = op >> 1;
-        at = checked_extent(at, len, size).ok_or_else(|| anyhow::anyhow!("output extent"))?;
-        if op & 1 == 1 {
-            let addr = get(&mut data)?;
-            let pos = if addr == 0 { at - len } else { addr - 1 };
-            let end = checked_extent(pos, len, base.len())
-                .ok_or_else(|| anyhow::anyhow!("copy extent"))?;
-            emit(&base[pos..end])?;
-        } else {
-            ensure!(len <= data.len(), "literal extent");
-            emit(&data[..len])?;
-            data = &data[len..];
+        use super::edges::{command, Span};
+        let (next, span) = command(&mut data, at, size, base.len()).map_err(anyhow::Error::msg)?;
+        match span {
+            Span::Copy(start, end) => emit(&base[start..end])?,
+            Span::Literal(bytes) => emit(bytes)?,
         }
+        at = next;
     }
     ensure!(
         data.is_empty() && at == size,
@@ -322,6 +309,113 @@ pub fn encode<'a>(base: &[u8], target: &'a [u8]) -> Result<Packet<'a>> {
     Ok(Packet::Raw(target))
 }
 
+const ZCODE: &[u8; 5] = b"WFD3\x01";
+const ZDICT: &[u8; 5] = b"WFD3\x02";
+
+fn zerr(code: usize) -> anyhow::Error {
+    anyhow::anyhow!("zstd: {}", zstd::zstd_safe::get_error_name(code))
+}
+
+fn inflate(frame: &[u8], dict: &[u8], cap: usize) -> Result<Vec<u8>> {
+    use zstd::zstd_safe::{find_frame_compressed_size, get_frame_content_size};
+    ensure!(
+        find_frame_compressed_size(frame).ok() == Some(frame.len()),
+        "expected one frame"
+    );
+    let size = get_frame_content_size(frame)
+        .ok()
+        .flatten()
+        .ok_or_else(|| anyhow::anyhow!("missing frame length"))?;
+    ensure!(size <= cap as u64, "frame bound");
+    use zstd::zstd_safe::{DCtx, DParameter};
+    let mut decoder = DCtx::try_create().ok_or_else(|| anyhow::anyhow!("zstd decoder"))?;
+    decoder
+        .set_parameter(DParameter::WindowLogMax(26))
+        .map_err(zerr)?;
+    decoder.ref_prefix(dict).map_err(zerr)?;
+    let mut out = Vec::with_capacity(size as usize);
+    decoder.decompress(&mut out, frame).map_err(zerr)?;
+    ensure!(out.len() == size as usize, "frame length");
+    Ok(out)
+}
+
+/// Opt-in writer. Keep WFD2 unless a single bounded frame saves bytes.
+/// The encoder verifies every chosen frame before it can be published.
+pub fn encode_dense<'a>(base: &[u8], target: &'a [u8]) -> Result<Packet<'a>> {
+    let mut best = encode(base, target)?;
+    let (head, body) = best.parts();
+    if head.len() + body.len() < 64 {
+        return Ok(best);
+    }
+    let mut candidate = Vec::new();
+    if body.starts_with(CODE) && head.is_empty() {
+        let z = zstd::bulk::compress(body, 5)?;
+        if z.len() + 5 < body.len() {
+            ensure!(inflate(&z, &[], MAX_CODE)? == body, "program verification");
+            candidate.extend_from_slice(ZCODE);
+            candidate.extend_from_slice(&z);
+        }
+    }
+    if !candidate.is_empty() {
+        best = Packet::Code(candidate);
+    }
+    let (head, body) = best.parts();
+    let budget = (head.len() + body.len()).min(MAX_CODE + 1);
+    if budget > 128 {
+        use zstd::zstd_safe::{CCtx, CParameter};
+        let mut encoder = CCtx::try_create().ok_or_else(|| anyhow::anyhow!("zstd encoder"))?;
+        encoder
+            .set_parameter(CParameter::CompressionLevel(12))
+            .map_err(zerr)?;
+        encoder
+            .set_parameter(CParameter::WindowLog(26))
+            .map_err(zerr)?;
+        encoder.ref_prefix(base).map_err(zerr)?;
+        let mut frame = Vec::with_capacity(budget - 6);
+        // A full destination is a normal incompressible fallback.
+        if encoder.compress2(&mut frame, target).is_ok() {
+            ensure!(
+                inflate(&frame, base, target.len())? == target,
+                "dictionary verification"
+            );
+            let mut code = ZDICT.to_vec();
+            code.extend_from_slice(&frame);
+            best = Packet::Code(code);
+        }
+    }
+    Ok(best)
+}
+
+fn reconstruct<'a>(base: &'a [u8], bytes: &'a [u8], limit: usize) -> Result<Cow<'a, [u8]>> {
+    if let Some(raw) = bytes.strip_prefix(RAW) {
+        ensure!(raw.len() <= limit, "raw bound");
+        return Ok(Cow::Borrowed(raw));
+    }
+    ensure!(bytes.len() <= MAX_CODE, "program bound");
+    if let Some(frame) = bytes.strip_prefix(ZDICT) {
+        return Ok(Cow::Owned(inflate(frame, base, limit)?));
+    }
+    let inflated;
+    let program = if let Some(frame) = bytes.strip_prefix(ZCODE) {
+        inflated = inflate(frame, &[], MAX_CODE)?;
+        ensure!(inflated.starts_with(CODE), "nested or invalid program");
+        inflated.as_slice()
+    } else {
+        bytes
+    };
+    let mut size = 0;
+    walk(base, program, limit, |span| {
+        size += span.len();
+        Ok(())
+    })?;
+    let mut out = Vec::with_capacity(size);
+    walk(base, program, limit, |span| {
+        out.extend_from_slice(span);
+        Ok(())
+    })?;
+    Ok(Cow::Owned(out))
+}
+
 /// Authenticate the complete program before decoding. The three independently
 /// authorised pins are mandatory even for raw packets and identical inputs.
 pub fn decode<'a>(
@@ -337,36 +431,49 @@ pub fn decode<'a>(
         base.len() <= MAX_BYTES && bytes.len() <= MAX_BYTES + RAW.len(),
         "input bound"
     );
-    ensure!(
-        hash(bytes) == pin && hash(base) == bp,
-        "manifest or base identity"
-    );
+    ensure!(authentic(bytes, pin), "manifest or base identity");
     if bytes == SAME {
+        ensure!(authentic(base, bp), "manifest or base identity");
         ensure!(
             bp == tp && base.len() <= limit,
             "identical target pin or budget"
         );
         return Ok(Cow::Borrowed(base));
     }
-    let output = if let Some(raw) = bytes.strip_prefix(RAW) {
-        ensure!(raw.len() <= limit, "raw bound");
-        Cow::Borrowed(raw)
+    // For large objects overlap the base digest with private reconstruction.
+    // Every command reads a bounded immutable slice. No result can escape
+    // before both content pins and the manifest pin have been checked.
+    let output = if base.len() >= 512 * 1024 {
+        std::thread::scope(|scope| -> Result<_> {
+            if let Ok(worker) =
+                std::thread::Builder::new().spawn_scoped(scope, || authentic(base, bp))
+            {
+                let decoded = reconstruct(base, bytes, limit).and_then(|data| {
+                    ensure!(authentic(&data, tp), "target identity");
+                    Ok(data)
+                });
+                ensure!(worker.join().unwrap_or(false), "manifest or base identity");
+                return decoded;
+            }
+            checked(base, bytes, bp, tp, limit)
+        })?
     } else {
-        // Authenticate and validate every command before allocating the target.
-        let mut size = 0;
-        walk(base, bytes, limit, |span| {
-            size += span.len();
-            Ok(())
-        })?;
-        let mut out = Vec::with_capacity(size);
-        walk(base, bytes, limit, |span| {
-            out.extend_from_slice(span);
-            Ok(())
-        })?;
-        Cow::Owned(out)
+        checked(base, bytes, bp, tp, limit)?
     };
-    ensure!(hash(&output) == tp, "target identity");
     Ok(output)
+}
+
+fn checked<'a>(
+    base: &'a [u8],
+    bytes: &'a [u8],
+    bp: Digest,
+    tp: Digest,
+    limit: usize,
+) -> Result<Cow<'a, [u8]>> {
+    ensure!(authentic(base, bp), "manifest or base identity");
+    let data = reconstruct(base, bytes, limit)?;
+    ensure!(authentic(&data, tp), "target identity");
+    Ok(data)
 }
 
 #[cfg(test)]
@@ -433,6 +540,70 @@ mod tests {
         }
         let bad = [&RAW[..], b"nope"].concat();
         assert!(decode(a, &bad, hash(&bad), hash(a), hash(b"good"), 4).is_err());
+    }
+
+    #[test]
+    fn dense_frames_and_all_pins() {
+        let a = vec![0u8; 100000];
+        let b = b"1234567890abcdefghijklmnopqrstuvwxyz".repeat(4000);
+        let packet = encode_dense(&a, &b).unwrap();
+        let (head, wire) = packet.parts();
+        assert!(head.is_empty() && wire.starts_with(ZDICT));
+        assert_eq!(
+            decode(&a, wire, packet.pin(), hash(&a), hash(&b), b.len())
+                .unwrap()
+                .as_ref(),
+            b
+        );
+        assert!(decode(&a, wire, packet.pin(), hash(&a), hash(&b), b.len() - 1).is_err());
+        let mut truncated = wire.to_vec();
+        truncated.pop();
+        let mut forged = vec![0; 32];
+        forged.extend_from_slice(&wire[5..]);
+        for invalid in [
+            truncated,
+            [wire, &wire[5..]].concat(),
+            [ZCODE.as_slice(), &wire[5..]].concat(),
+            forged,
+        ] {
+            assert!(decode(&a, &invalid, hash(&invalid), hash(&a), hash(&b), b.len()).is_err());
+        }
+        for i in 0..32 {
+            let mut pin = packet.pin();
+            let mut bp = hash(&a);
+            let mut tp = hash(&b);
+            pin[i] ^= 1;
+            assert!(decode(&a, wire, pin, bp, tp, b.len()).is_err());
+            bp[i] ^= 1;
+            assert!(decode(&a, wire, packet.pin(), bp, tp, b.len()).is_err());
+            tp[i] ^= 1;
+            assert!(decode(&a, wire, packet.pin(), hash(&a), tp, b.len()).is_err());
+        }
+        let code = program(&a, &b).unwrap();
+        let encoded = [
+            ZCODE.as_slice(),
+            zstd::bulk::compress(&code, 1).unwrap().as_slice(),
+        ]
+        .concat();
+        assert_eq!(
+            decode(&a, &encoded, hash(&encoded), hash(&a), hash(&b), b.len())
+                .unwrap()
+                .as_ref(),
+            b
+        );
+    }
+
+    #[test]
+    fn hash_dispatch_and_padding_boundaries() {
+        for len in [
+            0, 1, 55, 56, 63, 64, 65, 119, 120, 127, 128, 4095, 4096, 4097, 65536, 1048576,
+        ] {
+            let bytes = vec![0x61; len];
+            let expected: Digest = Sha256::digest(&bytes).into();
+            assert_eq!(apeiron::crypto::sha256::sha256(&bytes), expected);
+            assert!(authentic(&bytes, expected));
+            assert_eq!(hash(&bytes), expected);
+        }
     }
 
     proptest! {

@@ -43,6 +43,7 @@ time = { version = "=0.3.44", features = ["parsing"], optional = true }
 anyhow = { version = "1", optional = true }
 # Same pinned upstream version as the existing native chunk benchmark; opt-in only.
 fastcdc = { version = "=4.0.1", optional = true }
+zstd = { version = "=0.13.6", default-features = false, optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros"] }
@@ -61,7 +62,7 @@ default = ["codec"]
 content-addressing = ["dep:dasl", "dep:iroh-car", "dep:cid", "dep:sha2", "dep:blake3", "dep:serde", "serde/derive", "dep:serde_json", "dep:url", "dep:time", "dep:anyhow"]
 ## Optional authenticated partial retrieval for BDASL.
 bao-ranges = ["content-addressing", "dep:bao"]
-fastcdc-transfer = ["content-addressing", "dep:fastcdc"]
+fastcdc-transfer = ["content-addressing", "dep:fastcdc", "dep:zstd"]
 # Zero-copy wire format + universal Term + integer column codec
 codec = ["compress"]
 # Context-mixing entropy coder

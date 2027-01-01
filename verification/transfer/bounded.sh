@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Use one solver and one translation unit at a time.
+set -euo pipefail
+cd "$(dirname "$0")"
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+for test in publication_order canonical_integer parsed_command exact_pin; do
+    "${KANI:-kani}" "check_$test.rs" | tee "$out/$test.log"
+    grep -Fq 'VERIFICATION:- SUCCESSFUL' "$out/$test.log"
+done
