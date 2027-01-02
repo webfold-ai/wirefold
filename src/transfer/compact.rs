@@ -349,13 +349,24 @@ pub fn encode_dense<'a>(base: &[u8], target: &'a [u8]) -> Result<Packet<'a>> {
     let budget = (head.len() + body.len()).min(MAX_CODE + 1);
     if budget > 128 {
         use zstd::zstd_safe::{CCtx, CParameter};
+        // Dense compression is the second search after the bounded
+        // FastCDC match pass. Use a shallow search and keep the full
+        // prefix addressable even when the object exceeds the default window.
         let mut encoder = CCtx::try_create().ok_or_else(|| anyhow::anyhow!("zstd encoder"))?;
         encoder
-            .set_parameter(CParameter::CompressionLevel(12))
+            .set_parameter(CParameter::CompressionLevel(5))
             .map_err(zerr)?;
         encoder
             .set_parameter(CParameter::WindowLog(26))
             .map_err(zerr)?;
+        if base.len() >= 1024 * 1024 {
+            encoder
+                .set_parameter(CParameter::HashLog(21))
+                .map_err(zerr)?;
+            encoder
+                .set_parameter(CParameter::ChainLog(20))
+                .map_err(zerr)?;
+        }
         encoder.ref_prefix(base).map_err(zerr)?;
         let mut frame = Vec::with_capacity(budget - 6);
         // A full destination is a normal incompressible fallback.
@@ -462,8 +473,12 @@ fn decode_inner<'a>(
         base.len() <= MAX_BYTES && bytes.len() <= MAX_BYTES + RAW.len(),
         "input bound"
     );
-    ensure!(authentic(bytes, pin), "manifest or base identity");
+    let check_manifest = || -> Result<()> {
+        ensure!(authentic(bytes, pin), "manifest or base identity");
+        Ok(())
+    };
     let output = if bytes == SAME {
+        check_manifest()?;
         ensure!(authentic(base, bp), "manifest or base identity");
         ensure!(
             bp == tp && base.len() <= limit,
@@ -474,9 +489,12 @@ fn decode_inner<'a>(
         std::thread::scope(|scope| -> Result<_> {
             let builder = std::thread::Builder::new();
             let Ok(worker) = builder.spawn_scoped(scope, || authentic(base, bp)) else {
+                check_manifest()?;
                 return checked(base, bytes, bp, tp, limit);
             };
-            let result = reconstruct(base, bytes, limit);
+            // Both input buffers are immutable. Overlap their checks, but
+            // never hand an unauthenticated frame to the decompressor.
+            let result = check_manifest().and_then(|()| reconstruct(base, bytes, limit));
             let data = match result {
                 Ok(data) => data,
                 Err(error) => {
@@ -509,6 +527,7 @@ fn decode_inner<'a>(
             Ok(data)
         })?
     } else {
+        check_manifest()?;
         checked(base, bytes, bp, tp, limit)?
     };
     if let Some(file) = stage {
