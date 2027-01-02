@@ -30,7 +30,7 @@ def fetch(item):
         data = subprocess.check_output(["curl","-fsSL","--retry","3",url],timeout=180)
         if pkg not in original:
             meta = json.loads(subprocess.check_output(
-                ["curl","-fsSL","--retry","3",f"https://registry.npmjs.org/{pkg}/{v}"],timeout=90))
+                ["curl","-fsSL","--retry","3",f"https://registry.npmjs.org/{pkg.replace('/', '%2F')}/{v}"],timeout=90))
             assert meta["name"] == pkg and meta["version"] == v
             assert meta["dist"]["integrity"] == "sha512-" + base64.b64encode(hashlib.sha512(data).digest()).decode()
         with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as ar:

@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Require all three safety invariants and reject each mutant
+      - name: Require all four safety invariants and reject each mutant
         run: bash tools/ci-memory.sh bash verification/transfer/models.sh
 
   transfer-bounded:

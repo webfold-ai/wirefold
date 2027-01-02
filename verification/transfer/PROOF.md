@@ -108,6 +108,29 @@ the same memory guard. Each Kani invocation must report success.
   a trusted, stable, case-sensitive directory, with no hostile renames
   or aliasing. They do not model recovery from power loss.
 
+## Composition and crash checks
+
+The full runner separately checks `Composition.lean` with Lean's standard
+library. For any step satisfying the byte specification, the loop succeeds
+exactly when there is a complete trace within budget and yields exactly
+the trace bytes. The length theorem and block-fold theorem quantify over
+arbitrary lengths. These are conditional composition theorems. Kani checks
+the actual Rust header. The slice and visitor correspondence to the Lean
+step remains a manual boundary. The native decoder also checks 65,535,
+65,536 and 65,537 operations with valid, truncated and extended inputs.
+
+`all_padding.rs` observes an arbitrary byte of an arbitrary compression
+call in the checksum-pinned source for lengths 0 through 4096. Like the
+short observer it substitutes the compression function. Kani checks the
+real compression operation separately. The block-fold theorem assumes
+pointwise equivalence. This does not verify hardware acceleration.
+
+`Recovery.tla` models possible loss of an unsynced directory entry after
+a crash, assuming successful file and directory sync and atomic exclusive
+installation. The mutant acknowledges before directory sync. Linux
+process death at each fsync and interrupted write tests are independent
+of the model. A SIGKILL test does not simulate device power loss.
+
 ## Reproduction identifiers
 
 | Input | SHA-256 |

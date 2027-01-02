@@ -42,4 +42,12 @@ mapfile -t modules < <(grep -rhE '^import Mathlib' "$backend"/{Aeneas,AeneasMeta
     test -s .lake/packages/batteries/.lake/build/lib/lean/Batteries/Data/BitVec/Lemmas.olean
     [[ $(git -C .lake/packages/mathlib rev-parse HEAD) == "$(sed -n 's/^MATHLIB_REV=//p' ../PINS)" ]]
 )
+# Sequential processes keep the standalone induction out of the Mathlib peak.
+composition="$scratch/composition.log"
+bash tools/ci-memory.sh --require lean -j1 -M1024 -DElab.async=false \
+    verification/transfer/Composition.lean | tee "$composition"
+if grep -Eq 'sorryAx|declaration uses .sorry.' "$composition"; then exit 1; fi
+for name in exact_stream exact_length chain; do
+    grep -Fq "'Transfer.Composition.$name'" "$composition"
+done
 bash verification/transfer/full.sh

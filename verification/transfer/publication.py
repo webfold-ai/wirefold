@@ -51,6 +51,31 @@ with tempfile.TemporaryDirectory() as work:
             path.unlink()
         print("fault verified", call, occurrence, "visible", linked)
 
+    # Kill the actual process at each fsync boundary. This tests process
+    # death on the live filesystem. It does not simulate a device reset.
+    for occurrence in (1, 2):
+        trace = root / "killed"
+        result = subprocess.run(["strace", "-qq", "-o", trace, "-e", "trace=fsync",
+                                 "-e", f"inject=fsync:signal=SIGKILL:when={occurrence}",
+                                 *args], cwd=root, capture_output=True, timeout=30)
+        assert result.returncode != 0 and "killed by SIGKILL" in trace.read_text(), result.stderr
+        assert out.exists() == (occurrence == 2)
+        if out.exists():
+            assert out.read_bytes() == target
+            out.unlink()
+        for stage in root.glob(".wirefold-delta-*"):
+            assert stage.stat().st_mode & 0o777 == 0o600
+            stage.unlink()
+        print("process death at fsync", occurrence, "visible", occurrence == 2)
+
+    result = subprocess.run(["strace", "-qq", "-o", trace, "-e", "trace=write",
+                             "-e", "inject=write:error=EINTR:when=1", *args],
+                            cwd=root, capture_output=True, timeout=30)
+    assert "INJECTED" in trace.read_text() and result.returncode == 0
+    assert out.read_bytes() == target
+    out.unlink()
+    print("interrupted write retried")
+
     # exec preserves the child's pid. Occupy its staging names before
     # starting the actual CLI, including a symlink to a protected file.
     victim = root / "victim"

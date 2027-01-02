@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify all three transfer models and require a safety counterexample
+# Verify all four transfer models and require a safety counterexample
 # for each deliberate mutation. A broken checker must never count as one.
 set -euo pipefail
 source "$(dirname "$0")/../../tools/ci-memory.sh"
@@ -16,10 +16,10 @@ test "$(git -C "$scratch/checker" rev-parse HEAD)" = "$pin"
     cd "$scratch/checker"
     "${guard[@]}" cargo build --locked --bin everystate -j 1 --target-dir "$scratch/build"
 )
-cp {Delta,Compact,Publication}{.tla,.cfg,-mutant.cfg} "$scratch/"
+cp {Delta,Compact,Publication,Recovery}{.tla,.cfg,-mutant.cfg} "$scratch/"
 (
     cd "$scratch"
-    for spec in Delta Compact Publication; do
+    for spec in Delta Compact Publication Recovery; do
         echo "Checking $spec with Everystate $pin"
         checker=("${guard[@]}" timeout 90 "$scratch/build/debug/everystate" -workers 1)
         "${checker[@]}" -config "$spec.cfg" "$spec.tla" 2>&1 | tee "$spec.out"

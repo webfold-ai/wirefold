@@ -554,6 +554,42 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    #[test]
+    fn command_limit_and_exact_end() {
+        // Hand-assemble one-byte copy and literal commands. Independent of
+        // the writer's optimization choices, including coalescing.
+        let mut base = vec![0; MAX_COMMANDS + 1];
+        for (i, byte) in base.iter_mut().enumerate() {
+            *byte = i.wrapping_mul(17) as u8;
+        }
+        for count in [MAX_COMMANDS - 1, MAX_COMMANDS, MAX_COMMANDS + 1] {
+            let mut code = CODE.to_vec();
+            put(&mut code, count);
+            let mut target = Vec::with_capacity(count);
+            for (i, &byte) in base[..count].iter().enumerate() {
+                if i % 2 == 0 {
+                    code.extend_from_slice(&[3, 0]);
+                    target.push(byte);
+                } else {
+                    code.extend_from_slice(&[2, !byte]);
+                    target.push(!byte);
+                }
+            }
+            let check = |wire: &[u8]| {
+                decode(&base, wire, hash(wire), hash(&base), hash(&target), count)
+                    .map(|out| out.into_owned())
+            };
+            if count <= MAX_COMMANDS {
+                assert_eq!(check(&code).unwrap(), target);
+            } else {
+                assert!(check(&code).is_err());
+            }
+            assert!(check(&code[..code.len() - 1]).is_err());
+            code.push(0);
+            assert!(check(&code).is_err());
+        }
+    }
+
     fn roundtrip(a: &[u8], b: &[u8]) -> Vec<u8> {
         let packet = encode(a, b).unwrap();
         let (header, body) = packet.parts();

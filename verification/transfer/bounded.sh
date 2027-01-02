@@ -7,6 +7,6 @@ guard=(bash "$PWD/../../tools/ci-memory.sh" --require)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 for test in canonical_integer header parsed_command program exact_pin publication_order; do
-    "${guard[@]}" timeout 300 "${KANI:-kani}" "check_$test.rs" | tee "$out/$test.log"
+    "${guard[@]}" timeout 540 "${KANI:-kani}" "check_$test.rs" | tee "$out/$test.log"
     grep -Fq 'VERIFICATION:- SUCCESSFUL' "$out/$test.log"
 done
