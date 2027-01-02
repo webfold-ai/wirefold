@@ -7,11 +7,11 @@ use sha2::Digest;
 use std::io::Read;
 /// CAR distribution target (decimal 4 MB).
 pub const MAX_BLOCK: usize = 4_000_000;
-/// CAR archive representation and integrity checks.
-pub mod car;
 /// Bao authenticated range proofs for BDASL raw objects.
 #[cfg(feature = "bao-ranges")]
 pub mod bao_pages;
+/// CAR archive representation and integrity checks.
+pub mod car;
 /// Dynamic discovery response and lookup URL handling.
 pub mod fisl;
 /// Metadata document processing.
@@ -73,7 +73,7 @@ pub fn verify_raw_reader(cid: Cid, mut reader: impl Read, max_bytes: u64) -> Res
     );
     let mut sha = sha2::Sha256::new();
     let mut blake = blake3::Hasher::new();
-    let mut buf = [0u8; 64 * 1024];
+    let mut buf = vec![0u8; 64 * 1024];
     let mut total = 0u64;
     loop {
         let n = reader.read(&mut buf)?;
@@ -182,3 +182,6 @@ fn scan(input: &mut &[u8], depth: usize) -> Result<()> {
     }
     Ok(())
 }
+
+/// Canonical derived state with source and transform identities.
+pub mod projection;

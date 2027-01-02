@@ -34,8 +34,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Install nightly toolchain
-        run: rustup toolchain install nightly --profile minimal
+        run: bash tools/ci-memory.sh rustup toolchain install nightly --profile minimal
       - name: Install cargo-fuzz
-        run: cargo install --locked cargo-fuzz
+        run: bash tools/ci-memory.sh cargo install --locked cargo-fuzz
       - name: Run ${{ matrix.target }}
-        run: cargo +nightly fuzz run ${{ matrix.target }} --fuzz-dir fuzz -- -max_total_time=180 -rss_limit_mb=4096
+        run: bash tools/ci-memory.sh cargo +nightly fuzz run ${{ matrix.target }} --fuzz-dir fuzz -- -max_total_time=180 -rss_limit_mb=4096

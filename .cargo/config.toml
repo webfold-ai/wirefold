@@ -4,3 +4,12 @@
 # machine. aarch64 needs nothing — NEON is in its baseline.
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "target-cpu=x86-64-v3"]
+
+# Keep the whole build in one scope. From the checkout, invoke
+# bash tools/ci-memory.sh cargo test --locked
+[build]
+jobs = 1
+rustc-wrapper = "tools/require-memory.sh"
+
+[target.'cfg(target_os = "linux")']
+runner = "tools/require-memory.sh"

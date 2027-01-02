@@ -6,17 +6,14 @@ use proptest::prelude::*;
 use segment::{rejoin, segment, DocumentTree, NodeKind, Strategy as Segmentation};
 
 fn arbitrary_text() -> impl Strategy<Value = String> {
-    proptest::collection::vec(any::<char>(), 0..400)
-        .prop_map(|chars| chars.into_iter().collect())
+    proptest::collection::vec(any::<char>(), 0..400).prop_map(|chars| chars.into_iter().collect())
 }
 
 fn strategies() -> impl Strategy<Value = Segmentation> {
     (0usize..64).prop_flat_map(|max| {
         prop_oneof![
             Just(Segmentation::MarkdownHeading { max_bytes: max }),
-            Just(Segmentation::FixedWindow {
-                target_bytes: max
-            }),
+            Just(Segmentation::FixedWindow { target_bytes: max }),
             Just(Segmentation::Sentence { max_bytes: max }),
             Just(Segmentation::StructureAware { max_bytes: max }),
         ]
@@ -26,10 +23,7 @@ fn strategies() -> impl Strategy<Value = Segmentation> {
 fn markdown_with_headings() -> impl Strategy<Value = (String, usize)> {
     (arbitrary_text(), 1usize..64).prop_map(|(text, max)| {
         let body = text.repeat(3);
-        (
-            format!("# A\n{body}\n## B\n{body}\n### C\n{body}\n"),
-            max,
-        )
+        (format!("# A\n{body}\n## B\n{body}\n### C\n{body}\n"), max)
     })
 }
 

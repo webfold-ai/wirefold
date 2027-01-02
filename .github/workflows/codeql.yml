@@ -31,8 +31,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust 1.94+
-        run: rustup toolchain install 1.94.0 --profile minimal
-      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        run: bash tools/ci-memory.sh rustup toolchain install 1.94.0 --profile minimal
       - name: Initialize CodeQL
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

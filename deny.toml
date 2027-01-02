@@ -11,6 +11,13 @@ version = 2
 # Unicode-3.0 (unicode-ident) and Zlib (foldhash) arrive with facet, in the wirefold_facet crate.
 allow = ["Apache-2.0", "MIT", "Unicode-3.0", "Zlib"]
 confidence-threshold = 0.8
+# WFD3 uses the Rust wrappers and bundled libzstd. Keep BSD grants
+# local to the audited releases. Review the notices on every update.
+exceptions = [
+    { crate = "zstd@0.13.6", allow = ["BSD-3-Clause"] },
+    { crate = "zstd-safe@7.4.2", allow = ["BSD-3-Clause"] },
+    { crate = "zstd-sys@2.2.0", allow = ["BSD-3-Clause", "BSD-2-Clause"] },
+]
 
 [bans]
 multiple-versions = "warn"

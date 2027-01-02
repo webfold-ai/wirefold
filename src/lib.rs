@@ -55,6 +55,10 @@
 pub mod codec;
 
 pub mod contentid;
+pub mod reconcile;
+/// Optional upstream FastCDC transfer and copy/literal primitives.
+#[cfg(feature = "fastcdc-transfer")]
+pub mod transfer;
 
 /// Full CID interoperable content-addressed data, separate from legacy ContentId.
 #[cfg(feature = "content-addressing")]

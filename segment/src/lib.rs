@@ -256,10 +256,7 @@ impl DocumentTree {
             let start = line.start;
             let mut end = line.end;
             let mut j = i + 1;
-            while j < lines.len()
-                && !lines[j].text.trim().is_empty()
-                && !starts_block(&lines, j)
-            {
+            while j < lines.len() && !lines[j].text.trim().is_empty() && !starts_block(&lines, j) {
                 end = lines[j].end;
                 j += 1;
             }
@@ -300,7 +297,9 @@ impl DocumentTree {
 
     /// Every leaf except the root, in document order.
     pub fn leaves(&self) -> impl Iterator<Item = &Node> {
-        self.nodes.iter().filter(|n| n.id != self.root && n.is_leaf())
+        self.nodes
+            .iter()
+            .filter(|n| n.id != self.root && n.is_leaf())
     }
 
     /// The deepest node containing `offset` (a byte offset, clamped to the source).
@@ -313,8 +312,7 @@ impl DocumentTree {
             for &child in &self.nodes[current.0].children {
                 let span = &self.nodes[child.0].span;
                 if span.start <= offset
-                    && (offset < span.end
-                        || (offset == span.end && span.end == self.source.len()))
+                    && (offset < span.end || (offset == span.end && span.end == self.source.len()))
                 {
                     next = Some(child);
                 }
@@ -779,8 +777,7 @@ fn is_list_item(line: &str) -> bool {
         return true;
     }
     let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
-    digits > 0
-        && (trimmed[digits..].starts_with(". ") || trimmed[digits..].starts_with(") "))
+    digits > 0 && (trimmed[digits..].starts_with(". ") || trimmed[digits..].starts_with(") "))
 }
 
 fn is_table_start(lines: &[Line<'_>], index: usize) -> bool {
@@ -882,13 +879,7 @@ impl Builder {
             }
         }
         let parent = self.parent();
-        let section = self.add(
-            parent,
-            NodeKind::Section,
-            start,
-            self.source.len(),
-            level,
-        );
+        let section = self.add(parent, NodeKind::Section, start, self.source.len(), level);
         self.open.push(section);
     }
 
@@ -987,10 +978,7 @@ mod tests {
         let md = "# T\n```\nlet x = 1;\nlet y = 2;\n```\n";
         let doc = DocumentTree::from_markdown(md);
         let segments = segment(&doc, Strategy::StructureAware { max_bytes: 64 });
-        let fence = doc
-            .nodes()
-            .find(|n| n.kind == NodeKind::CodeBlock)
-            .unwrap();
+        let fence = doc.nodes().find(|n| n.kind == NodeKind::CodeBlock).unwrap();
         assert!(segments
             .iter()
             .any(|s| s.start <= fence.span.start && s.end >= fence.span.end));
@@ -1018,7 +1006,10 @@ mod tests {
         let doc = DocumentTree::from_markdown("# A\n## B\nbody\n");
         let body = doc.source().find("body").unwrap();
         let path = doc.section_path_at(body);
-        let titles: Vec<&str> = path.iter().map(|id| doc.text(*id).lines().next().unwrap()).collect();
+        let titles: Vec<&str> = path
+            .iter()
+            .map(|id| doc.text(*id).lines().next().unwrap())
+            .collect();
         assert_eq!(titles, vec!["# A", "## B"]);
     }
 }

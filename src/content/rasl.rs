@@ -74,3 +74,18 @@ pub fn candidates(r: &Rasl, approved: &[Url]) -> Vec<Url> {
     }
     out
 }
+
+/// Open a range inventory only when the caller has independently obtained
+/// the manifest RASL/CID from authenticated namespace authority (e.g. signed
+/// zone state). Candidate hints do not supply that authority. A caller must
+/// separately authorize the peer/scope and verify the returned content.
+pub fn open_inventory(trusted: Cid, bytes: &[u8]) -> Result<crate::reconcile::Index> {
+    use super::{Codec, Multihash};
+    ensure!(
+        trusted.codec() == Codec::Raw && trusted.multihash_type() == Multihash::Sha2256,
+        "inventory manifest must use raw SHA-256 CID"
+    );
+    super::verify(trusted, bytes)?;
+    let digest: [u8; 32] = trusted.as_bytes()[4..].try_into()?;
+    crate::reconcile::Index::open(bytes, digest).map_err(|_| anyhow::anyhow!("invalid inventory"))
+}
