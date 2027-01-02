@@ -46,7 +46,7 @@ on reused groups cover the whole group and may include earlier work.
 The hosted release job also runs `bash verification/transfer/ci-paired.sh`
 on PR 45 after the locked build. It fetches exact Difffold and Xdelta
 commits. It checks the original 15 pairs against revision-pins.txt and
-the 15 added pairs against npm archive integrity metadata. It compares
+the 15 added pairs against extended-pins.txt and npm archive integrity metadata. It compares
 seven fresh encodes and 31 randomized decode orders per pair on tmpfs. Every transfer carries the complete
 manifest and 195 pin bytes. The workflow log contains the raw CSV.
 
@@ -80,8 +80,10 @@ when it begins with dictionary magic. This is a single-use reference.
 Nested packets, appended frames, missing lengths and excess output fail.
 Compressed packets are limited to 2 MiB. The decoder caps target length at
 the smaller of caller budget and 64 MiB, and caps the window log at 26.
-The writer replays each selected frame. Level 5 prefix matching uses a 26-bit
-window with fixed hash and chain logs of 21 and 20 for MiB-sized bases. Zstandard adds a native build dependency
+The writer replays each selected frame. The prefix search uses a 26-bit window.
+If the fallback exceeds the 2 MiB frame limit, the encoder uses level 12.
+It uses level 9 for other budgets of at least 256 KiB and level 5 below
+that. The latter uses hash and chain logs of 21 and 20 for MiB-sized bases. Zstandard adds a native build dependency
 to the optional transfer feature. It is absent from ordinary codec builds.
 
 ## WFD2 byte layout

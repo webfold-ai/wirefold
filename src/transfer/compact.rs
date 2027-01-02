@@ -349,17 +349,24 @@ pub fn encode_dense<'a>(base: &[u8], target: &'a [u8]) -> Result<Packet<'a>> {
     let budget = (head.len() + body.len()).min(MAX_CODE + 1);
     if budget > 128 {
         use zstd::zstd_safe::{CCtx, CParameter};
-        // Dense compression is the second search after the bounded
-        // FastCDC match pass. Use a shallow search and keep the full
-        // prefix addressable even when the object exceeds the default window.
+        // A small program already bounds the worst case. When the only
+        // fallback exceeds the frame cap, spend more on prefix matching
+        // to avoid shipping the entire raw file. No change to frame limits.
+        let level = if budget > MAX_CODE {
+            12
+        } else if budget >= 256 * 1024 {
+            9
+        } else {
+            5
+        };
         let mut encoder = CCtx::try_create().ok_or_else(|| anyhow::anyhow!("zstd encoder"))?;
         encoder
-            .set_parameter(CParameter::CompressionLevel(5))
+            .set_parameter(CParameter::CompressionLevel(level))
             .map_err(zerr)?;
         encoder
             .set_parameter(CParameter::WindowLog(26))
             .map_err(zerr)?;
-        if base.len() >= 1024 * 1024 {
+        if level == 5 && base.len() >= 1024 * 1024 {
             encoder
                 .set_parameter(CParameter::HashLog(21))
                 .map_err(zerr)?;
@@ -577,7 +584,7 @@ mod tests {
             }
             let check = |wire: &[u8]| {
                 decode(&base, wire, hash(wire), hash(&base), hash(&target), count)
-                    .map(|out| out.into_owned())
+                    .map(Cow::into_owned)
             };
             if count <= MAX_COMMANDS {
                 assert_eq!(check(&code).unwrap(), target);

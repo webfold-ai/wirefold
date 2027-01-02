@@ -70,14 +70,18 @@ if __name__ == "__main__":
     for line in Path(__file__).resolve().with_name("revision-pins.txt").read_text().splitlines():
         pkg,a,b,bp,tp,_=line.split()
         known[pkg,a,b]=(bp,tp)
+    for line in Path(__file__).resolve().with_name("extended-pins.txt").read_text().splitlines():
+        pkg,a,b,bp,tp=line.split()
+        assert (pkg,a,b) not in known
+        known[pkg,a,b]=(bp,tp)
+    assert set(known)=={(p,a,b) for p,_,a,b in pairs}
     writer=None
     for k,(pkg,path,old,new) in enumerate(pairs):
         base=fetch((pkg,path,old))
         target=fetch((pkg,path,new))
         a,b=base.read_bytes(),target.read_bytes()
         bp,tp=sha(a),sha(b)
-        if pkg in original or (pkg,old,new) in known:
-            assert known[pkg,old,new]==(bp,tp)
+        assert known[pkg,old,new]==(bp,tp)
         with tempfile.TemporaryDirectory() as tmp:
             os.chdir(tmp)
             # Fixed local names also keep the VCDIFF app header constant.
